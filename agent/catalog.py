@@ -25,12 +25,34 @@ def home_archives(home, user, uid):
     return sorted(rows, key=lambda x: x["modified"], reverse=True)[:100]
 
 
+class CatalogError(ValueError):
+    pass
+
+
 def query(function, params, key):
-    result = subprocess.run([CLI, "-F", function, "-O", "json", "-D", params],
-                            check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4)
-    data = json.loads(result.stdout)
+    try:
+        result = subprocess.run([CLI, "-F", function, "-O", "json", "-D", params],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise CatalogError(f"{function}: پایان مهلت ۱۵ ثانیه")
+    except OSError as exc:
+        raise CatalogError(f"{function}: اجرای ابزار ممکن نشد (errno {exc.errno})")
+    # Return only fixed diagnostic categories; CLI output can contain private metadata.
+    output = (result.stderr + result.stdout[:4096]).lower()
+    reason = next((label for marker, label in (
+        (b"read-only file system", "مسیر فقط‌خواندنی"),
+        (b"permission denied", "مجوز دسترسی"),
+        (b"connection refused", "اتصال رد شد"),
+        (b"operation not permitted", "عملیات غیرمجاز"),
+    ) if marker in output), "")
+    if result.returncode:
+        raise CatalogError(f"{function}: کد خروج {result.returncode} {reason}".strip())
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, UnicodeError):
+        raise CatalogError(f"{function}: پاسخ JSON معتبر دریافت نشد {reason}".strip())
     if str(data.get("success")).lower() not in ("1", "true"):
-        raise ValueError("JetBackup unavailable")
+        raise CatalogError(f"{function}: درخواست از طرف JetBackup رد شد {reason}".strip())
     items = data["data"][key]
     return list(items.values()) if isinstance(items, dict) else items
 
@@ -65,6 +87,8 @@ class Catalog:
                 data["cpanel_archives"] = "خواندن پوشهٔ حساب ممکن نشد"
             try:
                 data["jet_catalog"] = jet_catalog(key[0]) if Path(CLI).is_file() else "ابزار JetBackup 5 روی میزبان پیدا نشد"
+            except CatalogError as exc:
+                data["jet_catalog"] = str(exc)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
                 data["jet_catalog"] = "خواندن فهرست JetBackup موفق نبود"
             self.cache[key] = (now, data)
