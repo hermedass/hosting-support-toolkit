@@ -1,0 +1,28 @@
+[Unit]
+Description=Hosting Support Toolkit Linux Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/hst-agent
+ExecStart=/usr/bin/python3 -B -m agent.runtime
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SETUID CAP_SETGID CAP_CHOWN
+StateDirectory=hst-agent
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+{"name":"hosting-support-console","version":"1.0.0","private":true,"type":"module","scripts":{"dev":"vite","build":"tsc --noEmit && vite build"},"dependencies":{"react":"^19.2.0","react-dom":"^19.2.0","lucide-react":"0.577.0","@fontsource-variable/vazirmatn":"^5.2.0"},"devDependencies":{"@types/react":"^19","@types/react-dom":"^19","vite":"^8","typescript":"^6"}}

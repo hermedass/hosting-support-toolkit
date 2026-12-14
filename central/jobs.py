@@ -1,0 +1,111 @@
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from .access import (agent, audit, connection, consume_factor, current, iso,
+                     role_at_least, scoped, scoped_row)
+from .contracts import NewOperation, OperationResult
+from .db import Account, Operation, Server, now
+
+router = APIRouter()
+
+
+def view(row):
+    return {"id":row.id,"kind":row.kind,"server_id":row.server_id,"account_id":row.account_id,
+            "created_at":iso(row.created),"updated_at":iso(row.updated),"status":row.status,
+            "params":row.params,"result":row.result}
+
+
+def repeated(row,data):
+    if (row.account_id,row.kind,row.params)!=(data.account_id,data.kind,data.params):
+        raise HTTPException(409,"Key already used for a different operation")
+    return view(row)
+
+
+@router.post("/operations",status_code=202)
+def submit(data:NewOperation,user=Depends(current),db=Depends(connection)):
+    role_at_least(user,"senior" if data.kind=="diagnostics" else "server_admin")
+    account = scoped_row(db,Account,data.account_id,user)
+    if not data.confirmation:
+        raise HTTPException(422,"Explicit confirmation required")
+    if data.kind=="restore_preview":
+        name = data.params.get("backup_id","")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}",name):
+            raise HTTPException(422,"Invalid backup identifier")
+    elif data.params:
+        raise HTTPException(422,"Unexpected parameters")
+    prior = select(Operation).where(Operation.operator_id==user.id,Operation.request_key==data.idempotency_key)
+    row = db.scalar(prior)
+    if row:
+        return repeated(row,data)
+    if not account.active or account.observed<now()-180:
+        raise HTTPException(409,"Fresh account observation required")
+    if data.kind!="diagnostics":
+        consume_factor(db,user,data.otp)
+        if not account.snapshot.get("uid"):
+            raise HTTPException(409,"Verified account UID required")
+    row = Operation(operator_id=user.id,account_id=account.id,server_id=account.server_id,
+                    account_uid=account.snapshot.get("uid"),request_key=data.idempotency_key,
+                    params=data.params,kind=data.kind,created=now(),updated=now(),status="pending")
+    db.add(row)
+    try:
+        db.flush()
+        audit(db,user.username,"operation_requested",row.id,row.server_id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        prior_row = db.scalar(prior)
+        if prior_row:
+            return repeated(prior_row,data)
+        raise
+    return view(row)
+
+
+@router.get("/operations")
+def operations(server_id:int=None,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),user=Depends(current),db=Depends(connection)):
+    query = scoped(select(Operation),user,Operation.server_id)
+    if server_id is not None:
+        query = query.where(Operation.server_id==server_id)
+    query = query.order_by(Operation.id.desc()).limit(limit).offset(offset)
+    return [view(row) for row in db.scalars(query)]
+
+
+@router.get("/operations/{op_id}")
+def operation(op_id:int,user=Depends(current),db=Depends(connection)):
+    return view(scoped_row(db,Operation,op_id,user))
+
+
+@router.get("/agent/operations")
+def claim(server=Depends(agent),db=Depends(connection)):
+    jobs = []
+    query = select(Operation,Account).join(Account).where(Operation.server_id==server.id,
+            Operation.status=="pending").order_by(Operation.id).limit(4).with_for_update()
+    for row, account in db.execute(query):
+        if not account.active or row.created<now()-900 or account.observed<now()-180 or account.snapshot.get("uid")!=row.account_uid:
+            row.status,row.result = "failed",{"reason":"Account identity changed or request expired"}
+        else:
+            row.status = "running"
+            jobs.append({"id":row.id,"kind":row.kind,"username":account.username,
+                         "uid":row.account_uid,"params":row.params})
+        row.updated=now()
+        audit(db,"agent",f"operation_{row.status}",row.id,server.id)
+    db.commit()
+    return jobs
+
+
+@router.post("/agent/operations/{op_id}")
+def finish(op_id:int,data:OperationResult,server=Depends(agent),db=Depends(connection)):
+    row = db.scalar(select(Operation).where(Operation.id==op_id,Operation.server_id==server.id).with_for_update())
+    if not row:
+        raise HTTPException(404,"Unknown operation")
+    if row.status==data.status and row.result==data.result:
+        return {"status":row.status}
+    if row.status!="running":
+        raise HTTPException(409,"Operation is not running")
+    row.result,row.status,row.updated = data.result,data.status,now()
+    audit(db,"agent","operation_"+row.status,row.id,server.id)
+    db.commit()
+    return {"status":row.status}
+

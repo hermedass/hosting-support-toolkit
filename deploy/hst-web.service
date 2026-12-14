@@ -1,0 +1,16 @@
+[Unit]
+Description=Hosting Support Toolkit HTTPS
+After=network.target hst-api.service
+Requires=hst-api.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/nginx/hst-panel/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/nginx/hst-panel/nginx.conf -g 'daemon off;'
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,205 @@
+"""Run with python -m pytest tests/test_central.py."""
+import secrets
+import os
+from datetime import datetime, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    # Use a private test engine even when imported alongside other test modules.
+    monkeypatch.setenv("HST_SECRET_KEY",secrets.token_urlsafe(48))
+    from sqlalchemy import create_engine, text
+    from central import db
+    from central.bootstrap import bootstrap
+    from central.app import app
+    from central.identity import attempts
+    from central.security import new_factor
+    import central.bootstrap as setup_module
+    pg_url = os.environ.get("HST_TEST_POSTGRES_URL")
+    if pg_url:
+        schema = "hst_test_" + secrets.token_hex(10)
+        admin_engine = create_engine(pg_url)
+        with admin_engine.begin() as conn:
+            conn.execute(text("CREATE SCHEMA " + schema))
+        engine = create_engine(pg_url,connect_args={"options":"-csearch_path="+schema})
+    else:
+        engine = create_engine("sqlite:///"+str(tmp_path/"hub.db"),connect_args={"check_same_thread":False})
+    original = db.engine
+    monkeypatch.setattr(setup_module,"engine",engine)
+    db.Session.configure(bind=engine)
+    factor = new_factor()
+    bootstrap("admin","a-dedicated-password",factor)
+    attempts.clear()
+    with TestClient(app,base_url="https://testserver") as client:
+        yield client,factor
+    db.Session.configure(bind=original)
+    engine.dispose()
+    if pg_url:
+        with admin_engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA " + schema + " CASCADE"))
+        admin_engine.dispose()
+
+
+def login(client, username, password, factor):
+    from central.security import otp_code
+    from central.db import now
+    result = client.post("/api/v1/sessions",json={"username":username,"password":password,
+                         "otp":otp_code(factor,now()//30)})
+    assert result.status_code==200,result.text
+    return {"X-CSRF-Token":result.json()["csrf"]}
+
+
+def server(client, headers, name):
+    created = client.post("/api/v1/servers",json={"name":name},headers=headers)
+    assert created.status_code==201, created.text
+    data = {"token":created.json()["enrollment_token"]}
+    result = client.post("/api/v1/agent/enroll",json=data)
+    assert result.status_code==200,result.text
+    assert client.post("/api/v1/agent/enroll",json=data).status_code==401
+    return created.json()["id"],{"Authorization":"Bearer "+result.json()["agent_token"]}
+
+
+def batch(name="demo"):
+    return {"batch_id":secrets.token_hex(12),"observed_at":datetime.now(timezone.utc).isoformat(),
+            "hostname":"local","capabilities":{"cpanel":True},"metrics":{"disk_percent":98},
+            "inventory_complete":True,
+            "accounts":[{"username":name,"domain":"example.test","uid":1001,"metrics":{"cpu_percent":90},
+                         "events":[{"kind":"http_503","severity":"critical","message":"HTTP 503","count":3}]}]}
+
+
+def test_monitoring_lifecycle(hub):
+    client,factor = hub
+    api = "/api/v1"
+    assert client.get(api+"/health").status_code==200
+    assert client.get(api+"/accounts").status_code==401
+    headers = login(client,"admin","a-dedicated-password",factor)
+    assert client.post(api+"/servers",json={"name":"missing csrf"}).status_code==403
+    sid,agent = server(client,headers,"first")
+    payload = batch()
+    assert client.post(api+"/agent/batches",json=payload).status_code==401
+    response = client.post(api+"/agent/batches",headers=agent,json=payload)
+    assert response.status_code==200,response.text
+    assert client.post(api+"/agent/batches",headers=agent,json=payload).json()["status"]=="duplicate"
+    overview = client.get(api+"/overview").json()
+    assert (overview["online"],overview["accounts"],overview["alerts"])==(1,1,2)
+    account = client.get(api+"/accounts?q=example.test").json()[0]["id"]
+    path = f"{api}/accounts/{account}"
+    assert len(client.get(path+"/history").json())==1
+    assert client.get(path+"/report").json()["correlations"][0]["occurrences"]==3
+    assert client.post(path+"/notes",headers=headers,json={"text":"investigated"}).status_code==201
+    assert client.get(path+"/notes").json()[0]["text"]=="investigated"
+    op = dict(kind="diagnostics",account_id=account,confirmation=True,idempotency_key="test-key-0001")
+    result = client.post(api+"/operations",headers=headers,json=op)
+    assert result.status_code==202, result.text
+    jobid = result.json()["id"]
+    assert client.post(api+"/operations",headers=headers,json=op).json()["id"]==jobid
+    jobs = client.get(api+"/agent/operations",headers=agent).json()
+    assert jobs[0]["username"]=="demo" and jobs[0]["uid"]==1001
+    assert client.get(api+"/agent/operations",headers=agent).json()==[]
+    assert client.post(f"{api}/agent/operations/{jobid}",headers=agent,json={"status":"success","result":{"ok":True}}).status_code==200
+    assert client.get(f"{api}/operations/{jobid}").json()["status"]=="success"
+    assert client.post(api+"/operations",headers=headers,json={**op,"kind":"backup_home","idempotency_key":"backup-0001"}).status_code==401
+    assert client.post(api+"/agent/batches",headers=agent,json={**batch(),"accounts":[]}).status_code==200
+    assert client.get(api+"/accounts").json()==[]
+    assert client.get(path).json()["stale"]
+    assert len(client.get(api+"/alerts").json())==1
+
+
+def test_server_isolation_and_revoke(hub):
+    client,factor = hub
+    api = "/api/v1"
+    headers = login(client,"admin","a-dedicated-password",factor)
+    sa,a = server(client,headers,"A")
+    sb,b = server(client,headers,"B")
+    for cred in (a,b):
+        assert client.post(api+"/agent/batches",headers=cred,json=batch()).status_code==200
+    ids = {x["server_id"]:x["id"] for x in client.get(api+"/accounts").json()}
+    assert len(ids)==2
+    account = client.post(api+"/operators",headers=headers,json={"username":"reader","password":"reader-test-secret",
+                          "server_ids":[sa],"role":"support"})
+    assert account.status_code==201,account.text
+    assert client.delete(f"{api}/servers/{sb}/credential",headers=headers).status_code==200
+    assert client.post(api+"/agent/batches",headers=b,json=batch()).status_code==401
+    assert client.delete(api+"/sessions",headers=headers).status_code==200
+    reader = login(client,"reader","reader-test-secret",account.json()["totp_secret"])
+    assert [x["id"] for x in client.get(api+"/accounts").json()]==[ids[sa]]
+    for suffix in ("","/history","/report","/notes","/logs"):
+        assert client.get(f"{api}/accounts/{ids[sb]}{suffix}").status_code==404
+    assert client.get(api+"/audit").status_code==403
+    assert client.post(api+"/servers",headers=reader,json={"name":"forbidden"}).status_code==403
+    assert client.get(api+"/overview").json()["servers"]==1
+
+
+def test_factor_replay_and_secret_redaction(hub):
+    client,factor=hub
+    headers=login(client,"admin","a-dedicated-password",factor)
+    from central.security import otp_code
+    from central.db import now
+    result=client.post("/api/v1/sessions",json=dict(username="admin",password="a-dedicated-password",otp=otp_code(factor,now()//30)))
+    assert result.status_code==401
+    bad=client.post("/api/v1/sessions",json=dict(username="admin",password="secret-redact-me",otp="bad"))
+    assert bad.status_code==422 and "secret-redact-me" not in bad.text
+
+
+def test_reports_analysis_and_reused_login(hub,monkeypatch):
+    client,factor=hub
+    api="/api/v1"
+    headers=login(client,"admin","a-dedicated-password",factor)
+    sid,agent=server(client,headers,"east")
+    old=batch()
+    old["accounts"][0]["services"]={"databases":{"names":["private_db"]}}
+    assert client.post(api+"/agent/batches",headers=agent,json=old).status_code==200
+    aid=client.get(api+"/accounts").json()[0]["id"]
+    path=f"{api}/accounts/{aid}"
+    assert client.post(path+"/notes",headers=headers,json={"text":"internal ticket"}).status_code==201
+    report=client.get(path+"/report?audience=support").json()
+    assert "private_db" not in str(report) and "internal ticket" not in str(report) and "east" not in str(report)
+    assert "cpu_percent" in client.get(path+"/report").json()["metric_summary"]
+    assert client.get(path+"/report?format=csv").text.startswith("\ufefffield,value")
+    assert client.get(path+"/report?format=html").headers["content-type"].startswith("text/html")
+    assert {e["type"] for e in client.get(path+"/timeline").json()}=={"note","event","alert"}
+    monkeypatch.delenv("HST_OLLAMA_MODEL",raising=False)
+    question={"question":"Check PHP", "hours":24}
+    assert client.post(path+"/analysis",headers=headers,json=question).json()["source"]=="rules"
+    from central import assistant
+    monkeypatch.setenv("HST_OLLAMA_MODEL","test")
+    def fake_answer(model,request,facts):
+        assert "internal ticket" not in str(facts) and "private_db" not in str(facts)
+        return "Summary"
+    monkeypatch.setattr(assistant,"local_answer",fake_answer)
+    assert client.post(path+"/analysis",headers=headers,json=question).json()["answer"]=="Summary"
+    new=batch()
+    new["accounts"][0]["uid"]=2002
+    new["accounts"][0]["events"]=[]
+    assert client.post(api+"/agent/batches",headers=agent,json=new).status_code==200
+    new_id=client.get(api+"/accounts").json()[0]["id"]
+    assert new_id!=aid and client.get(path).json()["stale"]
+    assert client.get(f"{api}/accounts/{new_id}/notes").json()==[]
+    assert client.get(f"{api}/accounts/{new_id}/logs").json()==[]
+    assert client.get(path).json()["username"]=="demo"
+
+
+def test_operations_thresholds_and_limits(hub):
+    from central.db import now
+    from central.security import otp_code
+    client,factor=hub
+    api="/api/v1"
+    headers=login(client,"admin","a-dedicated-password",factor)
+    sid,credentials=server(client,headers,"east")
+    sid2,_=server(client,headers,"west")
+    assert client.put(f"{api}/servers/{sid}/thresholds/cpu_percent",json={"warning":60,"critical":70},headers=headers).status_code==200
+    assert client.post(api+"/agent/batches",headers=credentials,json=batch()).status_code==200
+    assert client.get(f"{api}/overview?server_id={sid2}").json()["alerts"]==0
+    assert client.get(f"{api}/overview?server_id={sid}").json()["critical"]==2
+    aid=client.get(api+"/accounts").json()[0]["id"]
+    op={"kind":"backup_home","idempotency_key":"backup-00000001","confirmation":True,"account_id":aid}
+    assert client.post(api+"/operations",headers=headers,json=op).status_code==401
+    result=client.post(api+"/operations",headers=headers,json={**op,"otp":otp_code(factor,now()//30+1)})
+    assert result.status_code==202, result.text
+    assert client.get(api+"/agent/operations",headers=credentials).json()[0]["uid"]==1001
+    assert client.get(f"{api}/operations?server_id={sid2}").json()==[]
+    assert client.post(api+"/sessions",content=b"x"*300000).status_code==413
+    assert client.post(api+"/agent/batches",headers=credentials,json={**batch(),"observed_at":"2000-01-01T00:00:00Z"}).status_code==422

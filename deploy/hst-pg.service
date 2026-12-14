@@ -1,0 +1,17 @@
+[Unit]
+Description=Hosting Support Toolkit private PostgreSQL instance
+After=local-fs.target
+
+[Service]
+User=postgres
+Group=postgres
+Type=simple
+ExecStart=/usr/bin/postgres -D /var/lib/pgsql/hst-panel -k /run/postgresql -p 55438 -c listen_addresses=
+KillSignal=SIGINT
+KillMode=mixed
+Restart=on-failure
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
+
