@@ -4,7 +4,11 @@ umask 022
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID -eq 0 ]] || { echo "Run with sudo bash install.sh" >&2; exit 1; }
 source /etc/os-release
-[[ $ID == almalinux && ${VERSION_ID%%.*} == 9 ]] || { echo "This installer targets AlmaLinux 9." >&2; exit 1; }
+case "$ID:${VERSION_ID%%.*}" in
+    almalinux:9) python_bin=python3.11 ;;
+    almalinux:10) python_bin=python3 ;;
+    *) echo "This installer targets AlmaLinux 9 and 10." >&2; exit 1 ;;
+esac
 cd -- "$(dirname -- "$0")"
 exec 9>/run/hosting-support-toolkit-install.lock
 flock -n 9 || { echo "Another installer is running." >&2; exit 1; }
@@ -27,7 +31,7 @@ if [[ ! -f $config_dir/installer-owner ]]; then
     install -d -m 0700 "$config_dir"
     touch "$config_dir/installer-owner"
 fi
-dnf install -y python3.11 python3.11-pip nginx openssl policycoreutils-python-utils
+dnf install -y "$python_bin" "$python_bin-pip" nginx openssl policycoreutils-python-utils
 command -v curl >/dev/null || dnf install -y curl
 getent passwd hstpanel >/dev/null || useradd --system --user-group --home-dir /var/lib/hst-panel --shell /sbin/nologin hstpanel
 install -d -m 0755 "$install_dir" /var/www/hst-panel
@@ -37,7 +41,7 @@ cp -R web/dist/. /var/www/hst-panel/
 cp requirements.txt "$install_dir/"
 chown -R root:root "$install_dir" /var/www/hst-panel
 chmod -R u=rwX,go=rX "$install_dir" /var/www/hst-panel
-python3.11 -m venv "$install_dir/venv"
+"$python_bin" -m venv "$install_dir/venv"
 "$install_dir/venv/bin/pip" --disable-pip-version-check install -r "$install_dir/requirements.txt"
 restorecon -RF /var/www/hst-panel
 exec "$install_dir/venv/bin/python" "$install_dir/installer/manager.py" "$@"
