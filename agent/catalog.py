@@ -65,7 +65,7 @@ def jet_catalog(user):
     if len(ids) != 1 or not re.fullmatch("[a-fA-F0-9]{24}", ids[0]):
         raise ValueError("Ambiguous account")
     backups = query("listBackups", "type=1&contains=511&account_id=" + ids[0], "backups")
-    return [dict(created_at=b.get("created"), size_bytes=b.get("size"), destination=b.get("destination_name"))
+    return [dict(backup_id=b.get('_id'), created_at=b.get("created"), size_bytes=b.get("size"), destination=b.get("destination_name"))
             for b in backups if b.get("account_id") == ids[0]][:100]
 
 
