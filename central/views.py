@@ -173,3 +173,46 @@ def audit_log(server_id:int=None,limit:int=Query(100,ge=1,le=500),offset:int=Que
     return [{"id":x.id,"actor":x.actor,"action":x.action,"target":x.target,"server_id":x.server_id,
              "created_at":iso(x.created)} for x in db.scalars(query)]
 
+
+@router.get("/control-center")
+def control_center(server_id:int=None, hours:int=Query(24,ge=1,le=168), user=Depends(current), db=Depends(connection)):
+    """Statistics across only the servers visible to this operator."""
+    if server_id is not None:
+        scoped_row(db, Server, server_id, user)
+
+    def within(query, column):
+        query = scoped(query, user, column)
+        return query.where(column == server_id) if server_id is not None else query
+
+    rankings = {}
+    for key in ("cpu_percent", "memory_bytes", "read_bytes_per_second", "process_count"):
+        metric = Account.snapshot["metrics"][key].as_float()
+        query = select(Account.id, Account.username, metric.label("value")).where(
+            Account.active.is_(True), Account.observed >= now()-180, metric.is_not(None))
+        rankings[key] = [dict(r) for r in db.execute(within(query, Account.server_id)
+                          .order_by(metric.desc(), Account.id).limit(5)).mappings()]
+    since = now()-hours*3600
+    count = Sample.metrics["http_requests"].as_integer()
+    classes = ["http_2xx","http_3xx","http_4xx","http_5xx"]
+    bucket = Sample.observed // max(60, hours*3600//48)
+    query = select(bucket.label("bucket"), func.sum(count).label("requests"),
+                   *(func.sum(Sample.metrics[k].as_integer()).label(k) for k in classes)).where(
+                   Sample.account_id.is_not(None), Sample.observed>=since, count.is_not(None))
+    traffic = [dict(r) for r in db.execute(within(query,Sample.server_id).group_by("bucket").order_by("bucket")).mappings()]
+    total = func.sum(count)
+    query = select(Account.id, Account.username, Account.snapshot["domain"].as_string().label("domain"),
+                   total.label("value")).join(Sample, Sample.account_id==Account.id).where(
+                   Sample.observed>=since, count.is_not(None), Account.active.is_(True))
+    top = db.execute(within(query, Account.server_id).group_by(Account.id,Account.username).order_by(total.desc()).limit(5)).mappings()
+    return {"rankings":rankings,"traffic":traffic,"top_domains":[dict(r) for r in top],
+            "bucket_seconds":max(60,hours*3600//48),"time":iso(now())}
+
+
+@router.get("/events")
+def recent_events(server_id:int=None,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),
+                  user=Depends(current),db=Depends(connection)):
+    query = scoped(select(LogEvent),user,LogEvent.server_id)
+    if server_id is not None:
+        query = query.where(LogEvent.server_id==server_id)
+    return [{**e.data,"id":e.id,"server_id":e.server_id,"account_id":e.account_id,"observed_at":iso(e.observed)}
+            for e in db.scalars(query.order_by(LogEvent.observed.desc(),LogEvent.id.desc()).offset(offset).limit(limit))]

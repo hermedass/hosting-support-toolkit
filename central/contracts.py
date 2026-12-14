@@ -75,3 +75,8 @@ class ThresholdValues(Input):
     warning: float = Field(ge=0, le=100)
     critical: float = Field(gt=0, le=100)
 
+
+class OperatorAccess(Input):
+    role: Literal["support", "senior", "server_admin", "super_admin"]
+    server_ids: List[int] = Field(default_factory=list, max_length=1000)
+    disabled: bool

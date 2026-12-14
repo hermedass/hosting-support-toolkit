@@ -79,6 +79,7 @@ def test_monitoring_lifecycle(hub):
     assert client.post(api+"/servers",json={"name":"missing csrf"}).status_code==403
     sid,agent = server(client,headers,"first")
     payload = batch()
+    payload["accounts"][0]["metrics"].update(http_requests=12, http_2xx=10, http_5xx=2)
     assert client.post(api+"/agent/batches",json=payload).status_code==401
     response = client.post(api+"/agent/batches",headers=agent,json=payload)
     assert response.status_code==200,response.text
@@ -86,6 +87,12 @@ def test_monitoring_lifecycle(hub):
     overview = client.get(api+"/overview").json()
     assert (overview["online"],overview["accounts"],overview["alerts"])==(1,1,2)
     account = client.get(api+"/accounts?q=example.test").json()[0]["id"]
+    dashboard = client.get(api+"/control-center").json()
+    assert dashboard["rankings"]["cpu_percent"] == [{"id":account,"username":"demo","value":90}]
+    assert dashboard["traffic"][0]["requests"] == 12
+    assert dashboard["traffic"][0]["http_2xx"] == 10
+    assert dashboard["top_domains"][0]["domain"] == "example.test"
+    assert client.get(api+"/events").json()[0]["account_id"] == account
     path = f"{api}/accounts/{account}"
     assert len(client.get(path+"/history").json())==1
     assert client.get(path+"/report").json()["correlations"][0]["occurrences"]==3
@@ -142,6 +149,10 @@ def test_server_isolation_and_revoke(hub):
     assert client.get(api+"/audit").status_code==403
     assert client.post(api+"/servers",headers=reader,json={"name":"forbidden"}).status_code==403
     assert client.get(api+"/overview").json()["servers"]==1
+    assert client.get(f"{api}/control-center?server_id={sb}").status_code == 404
+    ranking = client.get(api+"/control-center").json()["rankings"]["cpu_percent"]
+    assert [row["id"] for row in ranking] == [ids[sa]]
+    assert {row["server_id"] for row in client.get(api+"/events").json()} == {sa}
 
 
 def test_factor_replay_and_secret_redaction(hub):

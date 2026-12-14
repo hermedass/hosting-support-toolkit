@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState, type ReactNode} from 'react'
-import {Activity, Inbox} from 'lucide-react'
+import {Box, Inbox} from 'lucide-react'
 
 export type Row = Record<string,any>
 export let csrf=''
@@ -36,7 +36,7 @@ export const labels:Record<string,string>={panel:'کنترل‌پنل',package:'
 export const label=(s:string)=>labels[s]??s
 export function Empty({children}:{children:ReactNode}){return <div className="empty"><Inbox size={29}/><span>{children}</span></div>}
 export function State({error}:{error?:string}){return <div className={error?'error':'pending'} role="status">{error||'در حال دریافت اطلاعات…'}</div>}
-export function Brand(){return <div className="brand"><i><Activity size={26}/></i><div>مرکز پشتیبانی<small>HOSTING SUPPORT TOOLKIT</small></div></div>}
+export function Brand(){return <div className="brand"><i><Box size={29}/></i><div>TALVEX<small>HOSTING CONTROL CENTER</small></div></div>}
 export function Fields({data}:{data:Row}){return <dl>{Object.entries(data).map(([k,v])=><div key={k}><dt>{label(k)}</dt><dd>{typeof v==='object'&&v!==null?<Details data={v}/>:metric(k,v)}</dd></div>)}</dl>}
 export function Details({data}:{data:any}){if(Array.isArray(data))return data.length?<div className="stack">{data.map((r,i)=><div className="subitem" key={i}><Details data={r}/></div>)}</div>:<Empty>موردی ثبت نشده است.</Empty>;if(data!==null&&typeof data==='object')return <Fields data={data}/>;return <span>{fmt(data)}</span>}
 export function Table({cols,rows,empty,onRow}:{cols:[string,(r:Row)=>ReactNode][],rows:Row[],empty?:string,onRow?:(r:Row)=>void}){return rows.length?<div className="tablewrap"><table><thead><tr>{cols.map(([c])=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={r.id??i} tabIndex={onRow?0:undefined} onKeyDown={e=>{if(onRow&&e.key==='Enter')onRow(r)}} onClick={()=>onRow?.(r)} className={onRow?'clickable':''}>{cols.map(([c,render])=><td key={c}>{render(r)}</td>)}</tr>)}</tbody></table></div>:<Empty>{empty??'موردی در این محدوده ثبت نشده است.'}</Empty>}

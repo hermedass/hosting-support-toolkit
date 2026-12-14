@@ -4,12 +4,12 @@ from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import select, update
+from sqlalchemy import select, update, delete
 from sqlalchemy.exc import IntegrityError
 
 from .access import (audit, connection, consume_factor, csrf_for, current, role_at_least,
                      scoped_row)
-from .contracts import Enroll, Login, NewOperator, NewServer
+from .contracts import OperatorAccess, Enroll, Login, NewOperator, NewServer
 from .db import BrowserSession, Operator, Server, now
 from .security import digest, encrypt_factor, hash_password, new_factor, verify_password
 
@@ -77,7 +77,7 @@ def logout(request: Request, response: Response, user=Depends(current), db=Depen
 @router.get("/operators")
 def operators(user=Depends(current), db=Depends(connection)):
     role_at_least(user,"super_admin")
-    return [{"id":x.id, "username":x.username, "role":x.role, "server_ids":x.scopes}
+    return [{"id":x.id, "username":x.username, "role":x.role, "server_ids":x.scopes,"disabled":x.disabled}
             for x in db.scalars(select(Operator).order_by(Operator.id))]
 
 
@@ -149,3 +149,20 @@ def enroll(data: Enroll, db=Depends(connection)):
     db.commit()
     return {"server_id":server_id, "agent_token":token}
 
+
+@router.put("/operators/{operator_id}/access")
+def change_access(operator_id:int, data:OperatorAccess, user=Depends(current), db=Depends(connection)):
+    role_at_least(user,"super_admin")
+    if operator_id == user.id:
+        raise HTTPException(409,"Cannot change your own access")
+    operator = db.get(Operator,operator_id)
+    if operator is None:
+        raise HTTPException(404,"Unknown operator")
+    scopes = sorted(set(data.server_ids))
+    if len(list(db.scalars(select(Server.id).where(Server.id.in_(scopes))))) != len(scopes):
+        raise HTTPException(422,"Unknown server")
+    operator.role, operator.scopes, operator.disabled = data.role, scopes, data.disabled
+    db.execute(delete(BrowserSession).where(BrowserSession.operator_id==operator_id))
+    audit(db,user.username,"operator_access_changed",operator.username)
+    db.commit()
+    return {"status":"updated"}

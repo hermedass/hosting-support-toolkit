@@ -73,6 +73,7 @@ def inspect(root, accounts, previous, observed_at):
             if key not in previous:
                 continue
             grouped = {}
+            classes = {2:0,3:0,4:0}
             request_count = failures = 0
             for line in lines:
                 timestamp = observed_at
@@ -83,6 +84,8 @@ def inspect(root, accounts, previous, observed_at):
                     status = int(match[2])
                     request_count += 1
                     failures += int(status >= 500)
+                    if status//100 in classes:
+                        classes[status//100] += 1
                     if status < 400:
                         continue
                     try:
@@ -107,6 +110,9 @@ def inspect(root, accounts, previous, observed_at):
             events.extend(grouped.values())
             if source == "access":
                 m = row["metrics"]
+                for code, hits in classes.items():
+                    key = f"http_{code}xx"
+                    m[key] = m.get(key, 0) + hits
                 m["http_requests"] = m.get("http_requests", 0) + request_count
                 m["http_5xx"] = m.get("http_5xx", 0) + failures
     return events, checkpoints

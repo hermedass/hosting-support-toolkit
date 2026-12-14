@@ -2,16 +2,16 @@ import {useState,useEffect,type FormEvent} from 'react'
 import {ArrowRight,Download,FileText,Search} from 'lucide-react'
 import {api,Chart,Details,Empty,Fields,Table,State,useLoad,when,fmt,label,metric, type Row} from './shared'
 import {Assistant,Timeline} from './Insights'
-export function AccountList({server,search,setSearch,tick}:{server:string,search:string,setSearch:(s:string)=>void,tick:number}){
+export function AccountList({server,search,setSearch,tick,target='overview',heading}:{target?:string,heading?:string,server:string,search:string,setSearch:(s:string)=>void,tick:number}){
  const [page,setPage]=useState(0),limit=50
  const query=new URLSearchParams({q:search,limit:String(limit),offset:String(page*limit)})
  if(server)query.set('server_id',server)
  const {value,error}=useLoad<Row[]>(()=>api('/accounts?'+query),query.toString()+tick)
- return <section className="card"><div className="section"><h2>حساب‌های هاستینگ</h2><label className="search"><Search size={16}/><input aria-label="جستجوی حساب" placeholder="نام کاربری، دامنه یا IP" value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label></div>{value?<Table rows={value} onRow={r=>location.hash='account/'+r.id} cols={[[ 'نام کاربری',r=><b>{r.username}</b>],['دامنه',r=>fmt(r.domain)],['سرور',r=>r.server_name],['وضعیت',r=>label(r.status??'unknown')]]}/>:<State error={error}/>}<div className="actions"><button disabled={page===0} onClick={()=>setPage(page-1)}>قبلی</button><button disabled={(value?.length??0)<limit} onClick={()=>setPage(page+1)}>بعدی</button></div></section>
+ return <section className="card"><div className="section"><h2>{target==='overview'?'حساب‌های هاستینگ':heading+' · انتخاب حساب'}</h2><label className="search"><Search size={16}/><input aria-label="جستجوی حساب" placeholder="نام کاربری، دامنه یا IP" value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label></div>{value?<Table rows={value} onRow={r=>location.hash='account/'+r.id+'/'+target} cols={[[ 'نام کاربری',r=><b>{r.username}</b>],['دامنه',r=>fmt(r.domain)],['سرور',r=>r.server_name],['وضعیت',r=>label(r.status??'unknown')]]}/>:<State error={error}/>}<div className="actions"><button disabled={page===0} onClick={()=>setPage(page-1)}>قبلی</button><button disabled={(value?.length??0)<limit} onClick={()=>setPage(page+1)}>بعدی</button></div></section>
 }
 const tabs:Record<string,string>={overview:'نمای کلی',resources:'منابع',processes:'پردازش‌ها',events:'خطاها',performance:'عملکرد وب',databases:'دیتابیس',email:'ایمیل',integrity:'یکپارچگی فایل',cron_jobs:'زمان‌بندی',backups:'بکاپ و بازیابی',timeline:'خط زمانی',notes:'یادداشت‌ها',assistant:'دستیار تشخیص',report:'تحلیل و گزارش'}
-export function Account({id,hours,tick,role}:{id:string,hours:number,tick:number,role:string}){
- const [tab,setTab]=useState('overview'),[change,bump]=useState(0),[msg,notify]=useState(''),[busy,wait]=useState(false),[op,setOp]=useState('diagnostics')
+export function Account({id,hours,tick,role,initialTab}:{initialTab?:string,id:string,hours:number,tick:number,role:string}){
+ const [tab,setTab]=useState(initialTab && tabs[initialTab]?initialTab:'overview'),[change,bump]=useState(0),[msg,notify]=useState(''),[busy,wait]=useState(false),[op,setOp]=useState('diagnostics')
  const [catalog,setCatalog]=useState<Row>(),[catalogStatus,setCatalogStatus]=useState(''),[attempt,retry]=useState(0)
  useEffect(()=>{
    if(tab!=='backups')return
