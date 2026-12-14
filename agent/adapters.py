@@ -141,6 +141,13 @@ def discover(root=Path("/"), linux_accounts=()):
             rows.setdefault(name, inventory_row(name, "", [], "", "", "unknown", "Linux"))
     # Numeric UID alone cannot isolate aliases. Count every passwd entry, including
     # non-hosting aliases. Mirrors and NSS users outside /etc/passwd stay unknown.
+    passwd = local_uids(root)
+    for row in rows.values():
+        row["uid"] = passwd.get(row["username"])
+    return rows, panels
+
+
+def local_uids(root):
     passwd = {}
     counts = collections.Counter()
     for line in lines(root / "etc/passwd", 16 * 1024 * 1024):
@@ -149,10 +156,7 @@ def discover(root=Path("/"), linux_accounts=()):
             uid = int(parts[2])
             passwd[parts[0]] = uid
             counts[uid] += 1
-    for row in rows.values():
-        uid = passwd.get(row["username"])
-        row["uid"] = uid if uid and counts[uid] == 1 else None
-    return rows, panels
+    return {name: uid for name, uid in passwd.items() if uid and counts[uid] == 1}
 
 
 def cron_summary(root, name):

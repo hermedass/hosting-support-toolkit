@@ -4,6 +4,67 @@ from .access import iso
 from .db import LogEvent, Sample, now
 
 
+def event_view(row):
+    return {**row.data, "id":row.id, "observed_at":iso(row.observed)}
+
+
+SIGNALS = {
+    "php_memory":"PHP به سقف حافظهٔ مجاز اسکریپت رسید.",
+    "php_timeout":"اجرای اسکریپت PHP به محدودیت زمانی رسید.",
+    "php_fatal":"یک خطای مرگبار اجرای PHP را متوقف کرد.",
+    "upstream_timeout":"سرویس پشت وب‌سرور در مهلت مقرر پاسخ نداد.",
+    "db_connections":"تعداد اتصال‌های دیتابیس به سقف مجاز رسید.",
+    "web_limit":"وب‌سرور رسیدن به محدودیت درخواست را گزارش کرد.",
+}
+
+
+def diagnose_event(db, event):
+    kind = event.data.get("kind")
+    stamp = event.observed
+    bounds = (stamp-120, stamp+120)
+    scope = (LogEvent.account_id==event.account_id, LogEvent.server_id==event.server_id)
+    related = select(LogEvent).where(*scope, LogEvent.observed.between(*bounds),
+        LogEvent.data["kind"].as_string().in_(SIGNALS), LogEvent.id!=event.id)
+    if event.data.get("domain"):
+        related = related.where(LogEvent.data["domain"].as_string()==event.data["domain"])
+    evidence = []
+    causes = []
+    for row in db.scalars(related.order_by(LogEvent.observed.desc()).limit(25)):
+        explanation = SIGNALS[row.data["kind"]]
+        if explanation not in causes:
+            causes.append(explanation)
+            evidence.append(dict(label="لاگ نزدیک به خطا", detail=explanation, observed_at=iso(row.observed)))
+    query = select(Sample).where(Sample.account_id==event.account_id, Sample.server_id==event.server_id,
+                                 Sample.observed.between(*bounds)).order_by(Sample.observed, Sample.id)
+    samples = list(db.scalars(query))
+    if samples:
+        nearest = min(samples, key=lambda s:abs(s.observed-stamp))
+        for key,title,unit,scale in (("memory_bytes","حافظهٔ پردازش‌ها","MiB",1048576),
+                                    ("cpu_percent","مصرف پردازنده","٪",1),("php_processes","پردازش PHP","",1)):
+            value = nearest.metrics.get(key)
+            if type(value) in (int,float):
+                evidence.append(dict(label=title, detail=f"{value/scale:,.2f} {unit}".strip(), observed_at=iso(nearest.observed)))
+        for metric, message in (("physical_memory_faults","تعداد برخورد به سقف حافظهٔ LVE افزایش یافت."),
+                                ("entry_process_faults","تعداد برخورد به سقف پردازش‌های ورودی LVE افزایش یافت.")):
+            for older,newer in zip(samples,samples[1:]):
+                a,b = older.metrics.get(metric),newer.metrics.get(metric)
+                if type(a) is int and type(b) is int and b>a:
+                    causes.append(message)
+                    evidence.append(dict(label="CloudLinux LVE",detail=f"{message} (+{b-a})", observed_at=iso(newer.observed)))
+                    break
+    if kind == "http_503":
+        summary = "وب‌سرور برای این حساب پاسخ ۵۰۳ ثبت کرده است. سرویس هنگام این درخواست در دسترس نبود."
+        steps = ["در زمان ثبت‌شده، لاگ خطای دامنه و وضعیت PHP-FPM یا LSAPI را بررسی کنید.",
+                 "اگر CloudLinux فعال است، تعداد برخورد به محدودیت حافظه و پردازش ورودی حساب را در همان دقیقه بررسی کنید."]
+    else:
+        summary = SIGNALS.get(kind) or str(event.data.get("message") or kind or "رویداد ثبت‌شده")
+        steps = ["لاگ همان دامنه یا سرویس را در زمان رویداد بررسی کنید."]
+    if kind not in SIGNALS:
+        summary += (" این نشانه‌های نزدیک به رویداد می‌توانند به تشخیص علت کمک کنند."
+                    if causes else " دادهٔ ثبت‌شده برای تعیین علت کافی نیست.")
+    return dict(event=event_view(event),summary=summary,possible_causes=causes,evidence=evidence,next_steps=steps)
+
+
 def correlate(db, account, hours=24):
     query = select(LogEvent).where(LogEvent.account_id == account.id, LogEvent.observed >= now()-hours*3600,
             LogEvent.observed <= now()+120).order_by(LogEvent.observed.desc(),LogEvent.id.desc()).limit(250)

@@ -378,7 +378,7 @@ export function Dashboard({
                 key={e.id}
                 href={
                   e.account_id
-                    ? '#account/' + e.account_id + '/events'
+                    ? '#account/' + e.account_id + '/events/' + e.id
                     : '#events'
                 }
               >

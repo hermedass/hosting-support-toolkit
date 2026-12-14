@@ -55,8 +55,8 @@ export function EventList({ scope, tick }: { scope: string; tick: number }) {
               'حساب',
               (x) =>
                 x.account_id ? (
-                  <a href={'#account/' + x.account_id + '/events'}>
-                    مشاهدهٔ حساب
+                  <a href={'#account/' + x.account_id + '/events/' + x.id}>
+                    بررسی رویداد
                   </a>
                 ) : (
                   '—'

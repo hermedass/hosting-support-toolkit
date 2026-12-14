@@ -14,14 +14,14 @@ export async function api(path:string, method='GET', body?:unknown) {
   }
   return data
 }
-export function useLoad<T>(load:()=>Promise<T>,key:string){
+export function useLoad<T>(load:()=>Promise<T>,key:string,keepPrevious=false){
   const fn=useRef(load);fn.current=load
   const [result,set]=useState<{key:string,value?:T,error?:string}>({key:''})
   useEffect(()=>{let alive=true
     fn.current().then(value=>{if(alive)set({key,value})}).catch(e=>{if(alive)set({key,error:e.message})})
     return ()=>{alive=false}
   },[key])
-  return result.key===key?result:{key}
+  return result.key===key || (keepPrevious && result.value!==undefined)?result:{key}
 }
 export const fa=(v:number)=>Number(v).toLocaleString('fa-IR',{maximumFractionDigits:1})
 export function fmt(v:unknown){if(v==null||v==='')return 'نامشخص'; if(typeof v==='number')return fa(v);if(typeof v==='boolean')return v?'بله':'خیر';return String(v)}

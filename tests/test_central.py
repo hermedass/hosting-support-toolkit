@@ -126,6 +126,42 @@ def test_monitoring_lifecycle(hub):
     assert len(client.get(api+"/alerts").json())==1
 
 
+def test_account_live_samples_and_diagnosis(hub):
+    client, factor = hub
+    api = "/api/v1"
+    headers = login(client, "admin", "a-dedicated-password", factor)
+    _, agent = server(client, headers, "monitored")
+    _, other = server(client, headers, "other")
+    data = batch()
+    data["accounts"][0]["events"].append(dict(kind="php_memory", message="PHP memory limit exhausted",
+                                             severity="critical", source="error"))
+    assert client.post(api+"/agent/batches", json=data, headers=agent).status_code == 200
+    aid = client.get(api+"/accounts").json()[0]["id"]
+    path = f"{api}/accounts/{aid}"
+    assert client.get(path+"/live").json()["samples"] == []
+    assert client.get(api+"/agent/live-targets",headers=other).json()["targets"] == []
+    target, = client.get(api+"/agent/live-targets",headers=agent).json()["targets"]
+    assert (target["uid"],target["account_id"]) == (1001,aid)
+    payload = dict(observed_at=data["observed_at"], readings=[dict(account_id=aid,uid=1001,memory_bytes=4096)])
+    for token, count in [(other,0),(agent,1),(agent,1)]:
+        assert client.post(api+"/agent/live-samples",headers=token,json=payload).json()["accepted"] == count
+    payload["readings"][0]["uid"] = 2000
+    assert client.post(api+"/agent/live-samples",headers=agent,json=payload).json()["accepted"] == 0
+    point, = client.get(path+"/live").json()["samples"]
+    assert point["metrics"]["memory_bytes"] == 4096
+    event, = client.get(path+"/logs",params={"q":"۵۰۳","errors_only":True}).json()
+    assert client.get(path+"/logs",params={"q":"unmatched"}).json() == []
+    report = client.get(path+f"/logs/{event['id']}/diagnosis").json()
+    assert report["event"]["id"] == event["id"] and report["possible_causes"]
+    assert any("PHP" in e["detail"] for e in report["evidence"])
+    assert client.post(api+"/agent/batches", json=batch(), headers=other).status_code == 200
+    other_aid = next(a["id"] for a in client.get(api+"/accounts").json() if a["id"]!=aid)
+    assert client.get(f"{api}/accounts/{other_aid}/logs/{event['id']}/diagnosis").status_code == 404
+    other_event, = client.get(f"{api}/accounts/{other_aid}/logs").json()
+    unknown = client.get(f"{api}/accounts/{other_aid}/logs/{other_event['id']}/diagnosis").json()
+    assert unknown["possible_causes"] == []
+
+
 def test_server_isolation_and_revoke(hub):
     client,factor = hub
     api = "/api/v1"
@@ -150,6 +186,7 @@ def test_server_isolation_and_revoke(hub):
     assert client.post(api+"/servers",headers=reader,json={"name":"forbidden"}).status_code==403
     assert client.get(api+"/overview").json()["servers"]==1
     assert client.get(f"{api}/control-center?server_id={sb}").status_code == 404
+    assert client.get(f"{api}/accounts/{ids[sb]}/live").status_code == 404
     ranking = client.get(api+"/control-center").json()["rankings"]["cpu_percent"]
     assert [row["id"] for row in ranking] == [ids[sa]]
     assert {row["server_id"] for row in client.get(api+"/events").json()} == {sa}

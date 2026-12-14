@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
-from . import adapters, logreader, lve, mail, metrics
+from . import adapters, live, logreader, lve, mail, metrics
 from .transport import Hub, Store, encode
 
 STATE = Path("/var/lib/hst-agent")
@@ -248,6 +248,7 @@ def run(config):
         store.db.execute("INSERT OR REPLACE INTO state VALUES ('identity',?)", (identity,))
     hub = Hub(config["url"], config.get("ca"), config["agent_token"])
     sampler = Sampler()
+    threading.Thread(target=live.worker, args=(config,), daemon=True).start()
     threading.Thread(target=catalog_worker,args=(config,),daemon=True).start()
     threading.Thread(target=worker, args=(config,), daemon=True).start()
     interval = max(10, min(3600, int(config.get("interval", 60))))

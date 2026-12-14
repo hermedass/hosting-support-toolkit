@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, select
 from starlette.exceptions import HTTPException
 
-from . import assistant, identity, ingest, jobs, reporting, views
+from . import assistant, identity, ingest, jobs, live, reporting, views
 from .access import audit
 from .db import BrowserSession, LogEvent, Operation, Receipt, Sample, now, transaction
 from .security import key
@@ -22,6 +22,7 @@ from .http import BodyLimit
 def prune():
     timestamp = now()
     with transaction() as db:
+        live.prune(db, timestamp)
         for cls, date, days in ((Sample,Sample.observed,7),(Receipt,Receipt.created,8),(LogEvent,LogEvent.observed,30)):
             db.execute(delete(cls).where(date < timestamp-days*86400))
         db.execute(delete(BrowserSession).where(BrowserSession.expires < timestamp))
@@ -44,6 +45,7 @@ async def maintenance():
 @contextlib.asynccontextmanager
 async def lifespan(app):
     key()
+    live.ensure_schema()
     task = asyncio.create_task(maintenance())
     try:
         yield
@@ -91,7 +93,7 @@ def health():
     return {"status":"ok","configured":configured}
 
 
-for handler in (identity,ingest,views,jobs,reporting,assistant):
+for handler in (identity,ingest,views,jobs,live,reporting,assistant):
     app.include_router(handler.router,prefix="/api/v1")
 
 static = Path(__file__).resolve().parents[1] / "web" / "dist"

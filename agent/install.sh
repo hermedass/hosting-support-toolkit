@@ -32,7 +32,7 @@ fi
 if [[ $# -eq 2 && $2 != /etc/hst-agent/ca.pem ]]; then
     install -m 0600 "$2" /etc/hst-agent/ca.pem
 fi
-install -m 0644 -- __init__.py adapters.py homebackup.py logreader.py lve.py mail.py metrics.py runtime.py sitechecks.py transport.py /opt/hst-agent/agent/
+install -m 0644 -- __init__.py adapters.py catalog.py homebackup.py live.py logreader.py lve.py mail.py metrics.py runtime.py sitechecks.py transport.py /opt/hst-agent/agent/
 install -m 0644 hst-agent.service /etc/systemd/system/hst-agent.service
 cd /opt/hst-agent
 if [[ ! -f /etc/hst-agent/config.json ]]; then

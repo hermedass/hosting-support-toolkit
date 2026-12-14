@@ -63,6 +63,14 @@ class AgentTests(unittest.TestCase):
         metrics.process_metrics(self.root,rows,after,1,100,4096)
         self.assertNotIn("cpu_percent", rows["alice"]["processes"][0])
 
+    def test_live_rss_only_for_verified_account(self):
+        from agent.live import sample
+        self.put("proc/31/status", "Uid: 1001 1001 1001 1001\nVmRSS: 512 kB\n")
+        self.put("proc/32/status", "Uid: 1002 1002 1002 1002\nVmRSS: 2048 kB\n")
+        target = dict(account_id=42, uid=1001, username="alice")
+        assert sample([target],self.root)==[dict(account_id=42,uid=1001,memory_bytes=524288,process_count=1)]
+        assert sample([dict(target,uid=1002)],self.root)==[]
+
     def test_classified_incremental_logs(self):
         rows, _ = adapters.discover(self.root)
         path = self.put("etc/apache2/logs/domlogs/alpha.example", "old data\n")

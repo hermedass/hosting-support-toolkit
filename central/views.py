@@ -1,9 +1,11 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from .access import audit, connection, current, iso, role_at_least, scoped, scoped_row
 from .contracts import NoteText, ThresholdValues
-from .analysis import correlate
+from .analysis import correlate, diagnose_event, event_view
 from .db import Account, Alert, Audit, LogEvent, Note, Sample, Server, Threshold, now
 from .ingest import DEFAULT_RULES, rules_for
 
@@ -63,9 +65,24 @@ def accounts(q: str=Query("",max_length=256),server_id:int=None,limit:int=Query(
     return [account_view(a,s) for a,s in db.execute(query.order_by(Account.username,Account.id).limit(limit).offset(offset))]
 
 
-def events(db, account_id, limit=100):
-    query = select(LogEvent).where(LogEvent.account_id==account_id).order_by(LogEvent.observed.desc(),LogEvent.id.desc()).limit(limit)
-    return [{**e.data,"id":e.id,"observed_at":iso(e.observed)} for e in db.scalars(query)]
+def events(db, account_id, limit=100, *, text="", hours=None, severity=None, offset=0, errors_only=False):
+    query = select(LogEvent).where(LogEvent.account_id == account_id)
+    if hours is not None:
+        query = query.where(LogEvent.observed >= now() - hours * 3600)
+    if severity:
+        query = query.where(LogEvent.data["severity"].as_string() == severity)
+    if errors_only:
+        kind = LogEvent.data["kind"].as_string()
+        query = query.where(or_(LogEvent.data["severity"].as_string().in_(("warning","critical","error")),
+                                kind.startswith("http_4", autoescape=True),
+                                kind.startswith("http_5", autoescape=True)))
+    if text.strip():
+        term = text.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        fields = ("kind", "code", "message", "domain", "source", "severity")
+        query = query.where(or_(*(LogEvent.data[key].as_string().icontains(term, autoescape=True)
+                                  for key in fields)))
+    query = query.order_by(LogEvent.observed.desc(), LogEvent.id.desc()).offset(offset).limit(limit)
+    return [event_view(row) for row in db.scalars(query)]
 
 
 def details(account_id,user,db):
@@ -101,9 +118,23 @@ def server_history(server_id:int,hours:int=Query(24,ge=1,le=168),user=Depends(cu
 
 
 @router.get("/accounts/{account_id}/logs")
-def account_logs(account_id:int,limit:int=Query(100,ge=1,le=500),user=Depends(current),db=Depends(connection)):
+def account_logs(account_id:int, limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0),
+                 q:str=Query("",max_length=256), hours:int | None=Query(None,ge=1,le=720),
+                 severity:Literal["critical","warning","info"] | None=None, errors_only:bool=False,
+                 user=Depends(current),db=Depends(connection)):
     scoped_row(db,Account,account_id,user)
-    return events(db,account_id,limit)
+    return events(db, account_id, limit, text=q, hours=hours, severity=severity, offset=offset,
+                  errors_only=errors_only)
+
+
+@router.get("/accounts/{account_id}/logs/{event_id}/diagnosis")
+def account_event_diagnosis(account_id:int, event_id:int, user=Depends(current),db=Depends(connection)):
+    account = scoped_row(db, Account, account_id, user)
+    event = db.scalar(select(LogEvent).where(LogEvent.id == event_id, LogEvent.account_id == account.id,
+                                             LogEvent.server_id == account.server_id))
+    if event is None:
+        raise HTTPException(404, "Event not found for this account")
+    return diagnose_event(db, event)
 
 
 @router.get("/alerts")

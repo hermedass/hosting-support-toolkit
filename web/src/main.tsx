@@ -34,7 +34,7 @@ return <div className={"layout console "+(light?"light":"")}><aside className={d
 {page==='events'&&<EventList key={scope} scope={scope} tick={tick}/>}
 {['settings','integrations','network','services'].includes(page)&&<Infra page={page} me={me} scope={scope} servers={servers}/>}
 {(page==='accounts'||accountTabs.includes(page))&&<AccountList target={page==='logs'?'events':page==='accounts'?'overview':page} heading={title} key={scope+page} server={scope} search={search} setSearch={query} tick={tick}/>}
-{page==='account'&&<Account initialTab={path.split('/')[2]} key={path} id={encodeURIComponent(path.split('/')[1])} hours={hours} tick={tick} role={me.role}/>}
+{page==='account'&&<Account initialTab={path.split('/')[2]} eventId={Number(path.split('/')[3])||undefined} key={path} id={encodeURIComponent(path.split('/')[1])} hours={hours} tick={tick} role={me.role}/>}
 {['servers','alerts','operations','audit','operators'].includes(page)&&<Admin key={page+':'+scope} page={page} role={me.role} servers={servers} tick={tick} refresh={()=>bump(n=>n+1)} filter={scope}/>}</div></main></div>}
 function App(){const [me,set]=useState<Row|null|undefined>(undefined),[error,fail]=useState('')
 const accept=(r:Row|null)=>{setCsrf(r?.csrf??'');set(r)}
