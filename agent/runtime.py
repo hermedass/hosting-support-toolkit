@@ -140,13 +140,18 @@ class Sampler:
 
 def dispatch(job, config):
     kind = job.get("kind")
-    if kind not in {"diagnostics", "backup_home", "restore_preview"}:
+    if kind not in {"diagnostics", "backup_home", "restore_preview", "backup_catalog"}:
         raise ValueError("Unsupported operation")
     rows, _ = adapters.discover(Path("/"), config.get("linux_accounts", []))
     row = rows.get(job.get("username"))
     if row is None or type(job.get("uid")) is not int or row["uid"] != job["uid"]:
         raise ValueError("Account identity changed or unavailable")
     home = account_home(row)
+    if kind == "backup_catalog":
+        if row.get("panel") != "cPanel":
+            raise ValueError("cPanel account required")
+        Catalog().update({row["username"]: row}, account_home)
+        return row["services"]
     if kind == "diagnostics":
         metrics.process_metrics(Path("/"), {row["username"]: row}, {}, None,
                                 os.sysconf("SC_CLK_TCK"), os.sysconf("SC_PAGE_SIZE"))
@@ -196,6 +201,26 @@ def operations_once(store, hub, config):
         db.execute("DELETE FROM jobs WHERE delivered<?", (int(time.time()) - 30 * 86400,))
 
 
+def catalog_worker(config):
+    hub = Hub(config["url"], config.get("ca"), config["agent_token"])
+    delay = 2
+    while True:
+        try:
+            for job in hub.request("/operations?catalog=true"):
+                if job.get("kind") != "backup_catalog":
+                    raise ValueError("Unexpected job kind")
+                try:
+                    reply = {"status":"success","result":dispatch(job,config)}
+                except Exception as exc:
+                    reply = {"status":"failed","result":{"error":type(exc).__name__}}
+                hub.request("/operations/" + str(int(job["id"])), reply)
+            delay = 2
+        except Exception as exc:
+            logging.warning("Catalog polling: %s", safe_error(exc))
+            delay = min(delay * 2, 60)
+        time.sleep(delay)
+
+
 def worker(config):
     hub = Hub(config["url"], config.get("ca"), config["agent_token"])
     store = Store(STATE / "spool.db")
@@ -223,6 +248,7 @@ def run(config):
         store.db.execute("INSERT OR REPLACE INTO state VALUES ('identity',?)", (identity,))
     hub = Hub(config["url"], config.get("ca"), config["agent_token"])
     sampler = Sampler()
+    threading.Thread(target=catalog_worker,args=(config,),daemon=True).start()
     threading.Thread(target=worker, args=(config,), daemon=True).start()
     interval = max(10, min(3600, int(config.get("interval", 60))))
     retry = 0

@@ -1,4 +1,4 @@
-import {useState,type FormEvent} from 'react'
+import {useState,useEffect,type FormEvent} from 'react'
 import {ArrowRight,Download,FileText,Search} from 'lucide-react'
 import {api,Chart,Details,Empty,Fields,Table,State,useLoad,when,fmt,label,metric, type Row} from './shared'
 import {Assistant,Timeline} from './Insights'
@@ -12,6 +12,27 @@ export function AccountList({server,search,setSearch,tick}:{server:string,search
 const tabs:Record<string,string>={overview:'نمای کلی',resources:'منابع',processes:'پردازش‌ها',events:'خطاها',performance:'عملکرد وب',databases:'دیتابیس',email:'ایمیل',integrity:'یکپارچگی فایل',cron_jobs:'زمان‌بندی',backups:'بکاپ و بازیابی',timeline:'خط زمانی',notes:'یادداشت‌ها',assistant:'دستیار تشخیص',report:'تحلیل و گزارش'}
 export function Account({id,hours,tick,role}:{id:string,hours:number,tick:number,role:string}){
  const [tab,setTab]=useState('overview'),[change,bump]=useState(0),[msg,notify]=useState(''),[busy,wait]=useState(false),[op,setOp]=useState('diagnostics')
+ const [catalog,setCatalog]=useState<Row>(),[catalogStatus,setCatalogStatus]=useState(''),[attempt,retry]=useState(0)
+ useEffect(()=>{
+   if(tab!=='backups')return
+   let active=true
+   async function refresh(){
+     setCatalog(undefined);setCatalogStatus('در حال دریافت بکاپ‌های همین حساب از Agent…')
+     try{
+       let job=await api('/accounts/'+id+'/backup-catalog','POST',{})
+       for(let n=0;active && n<45 && ['pending','running'].includes(job.status);n++){
+         await new Promise(resolve=>setTimeout(resolve,1000))
+         if(!active)return
+         job=await api('/operations/'+job.id)
+       }
+       if(!active)return
+       if(job.status!=='success')throw Error('پاسخ تازه دریافت نشد؛ اتصال و نسخهٔ Agent را بررسی کنید.')
+       setCatalog(job.result);setCatalogStatus('پاسخ Agent · '+when(job.updated_at))
+     }catch(e){if(active)setCatalogStatus((e as Error).message)}
+   }
+   void refresh()
+   return ()=>{active=false}
+ },[id,tab,attempt])
  const [audience,setAudience]=useState('technical')
  const reportUrl='/accounts/'+id+'/report?hours='+hours+'&audience='+audience
  const {value:a,error}=useLoad<Row>(()=>api('/accounts/'+id),[id,tick,change].join(':'))
@@ -28,7 +49,7 @@ export function Account({id,hours,tick,role}:{id:string,hours:number,tick:number
  {tab==='events'&&<Details data={a.events??[]}/>}
  {tab==='email'&&<Details data={Object.keys(metrics).some(k=>k.includes('mail'))?Object.fromEntries(Object.entries(metrics).filter(([k])=>k.includes('mail'))):[]}/>}
  {tab==='databases'&&<Details data={services.databases??(metrics.database_count!=null?{database_count:metrics.database_count}:[])}/>}
- {tab==='backups'&&<>{[['jet_catalog','نسخه‌های کامل JetBackup 5'],['cpanel_archives','Full Account Backup در پوشهٔ اصلی حساب cPanel']].map(([key,title])=><section className="subitem" key={key}><h2>{title}</h2>{services[key]==null?<Empty>فهرست این منبع هنوز از Agent دریافت نشده است.</Empty>:<Details data={services[key]}/>}</section>)}{services.backups&&<section><h2>بایگانی‌های ساخته‌شده با Agent</h2><Details data={services.backups}/></section>}</>}
+ {tab==='backups'&&<><div className="actions"><span role="status">{catalogStatus}</span><button onClick={()=>retry(n=>n+1)}>دریافت دوباره</button></div>{[['jet_catalog','نسخه‌های کامل JetBackup 5'],['cpanel_archives','Full Account Backup در پوشهٔ اصلی حساب cPanel']].map(([key,title])=><section className="subitem" key={key}><h2>{title}</h2>{catalog?.[key]==null?<Empty>فهرست این منبع هنوز از Agent دریافت نشده است.</Empty>:<Details data={catalog[key]}/>}</section>)}{services.backups&&<section><h2>بایگانی‌های ساخته‌شده با Agent</h2><Details data={services.backups}/></section>}</>}
  {tab==='backups'&&services.latest_panel_backup&&<Fields data={{latest_panel_backup:services.latest_panel_backup}}/>}
  {tab==='assistant'&&<Assistant key={hours} id={id} hours={hours}/>}
  {tab==='timeline'&&<Timeline id={id} hours={hours} tick={tick}/>}

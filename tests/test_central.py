@@ -91,6 +91,17 @@ def test_monitoring_lifecycle(hub):
     assert client.get(path+"/report").json()["correlations"][0]["occurrences"]==3
     assert client.post(path+"/notes",headers=headers,json={"text":"investigated"}).status_code==201
     assert client.get(path+"/notes").json()[0]["text"]=="investigated"
+    request = client.post(path+"/backup-catalog",headers=headers)
+    assert request.status_code == 202, request.text
+    catalog_id = request.json()["id"]
+    assert client.post(path+"/backup-catalog",headers=headers).json()["id"] == catalog_id
+    assert client.get(api+"/agent/operations",headers=agent).json() == []
+    job = client.get(api+"/agent/operations?catalog=true",headers=agent).json()[0]
+    assert (job["id"],job["username"],job["uid"]) == (catalog_id,"demo",1001)
+    catalogs = {"jet_catalog":[{"size_bytes":10}],"cpanel_archives":[]}
+    assert client.post(f"{api}/agent/operations/{catalog_id}",headers=agent,
+                       json={"status":"success","result":catalogs}).status_code == 200
+    assert client.get(f"{api}/operations/{catalog_id}").json()["result"] == catalogs
     op = dict(kind="diagnostics",account_id=account,confirmation=True,idempotency_key="test-key-0001")
     result = client.post(api+"/operations",headers=headers,json=op)
     assert result.status_code==202, result.text

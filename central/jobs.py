@@ -63,6 +63,28 @@ def submit(data:NewOperation,user=Depends(current),db=Depends(connection)):
     return view(row)
 
 
+@router.post("/accounts/{account_id}/backup-catalog", status_code=202)
+def refresh_catalog(account_id:int,user=Depends(current),db=Depends(connection)):
+    import uuid
+    account = scoped_row(db,Account,account_id,user)
+    db.refresh(account, with_for_update=True)
+    if not account.active or not account.snapshot.get("uid") or account.observed < now()-180:
+        raise HTTPException(409,"دادهٔ تازه از حساب در دسترس نیست.")
+    recent = db.scalar(select(Operation).where(Operation.account_id==account.id,
+        Operation.kind=="backup_catalog",Operation.status.in_(["pending","running"]),
+        Operation.created>=now()-60).order_by(Operation.id.desc()).limit(1))
+    if recent:
+        return view(recent)
+    row = Operation(operator_id=user.id,account_id=account.id,server_id=account.server_id,
+                    account_uid=account.snapshot["uid"],request_key=str(uuid.uuid4()),
+                    params={},kind="backup_catalog",created=now(),updated=now(),status="pending")
+    db.add(row)
+    db.flush()
+    audit(db,user.username,"backup_catalog_requested",row.id,row.server_id)
+    db.commit()
+    return view(row)
+
+
 @router.get("/operations")
 def operations(server_id:int=None,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),user=Depends(current),db=Depends(connection)):
     query = scoped(select(Operation),user,Operation.server_id)
@@ -78,10 +100,11 @@ def operation(op_id:int,user=Depends(current),db=Depends(connection)):
 
 
 @router.get("/agent/operations")
-def claim(server=Depends(agent),db=Depends(connection)):
+def claim(catalog:bool=False,server=Depends(agent),db=Depends(connection)):
     jobs = []
     query = select(Operation,Account).join(Account).where(Operation.server_id==server.id,
-            Operation.status=="pending").order_by(Operation.id).limit(4).with_for_update()
+            (Operation.kind=="backup_catalog") if catalog else (Operation.kind!="backup_catalog"),
+            Operation.status=="pending").order_by(Operation.id).limit(1 if catalog else 4).with_for_update()
     for row, account in db.execute(query):
         if not account.active or row.created<now()-900 or account.observed<now()-180 or account.snapshot.get("uid")!=row.account_uid:
             row.status,row.result = "failed",{"reason":"Account identity changed or request expired"}
