@@ -70,9 +70,13 @@ def split_batches(base, rows, events, complete):
     return [encode(batch) for batch in batches]
 
 
+from .catalog import Catalog
+
+
 class Sampler:
     def __init__(self, root=Path("/")):
         self.root = root
+        self.catalog = Catalog()
         self.last_cpu = None
         self.last_processes = {}
         self.last_time = None
@@ -94,6 +98,8 @@ class Sampler:
         self.last_time = now
         supported_lve = lve.collect(root / "proc/lve/list", rows)
         backups = adapters.backup_metadata(root, set(rows))
+        if root == Path('/'):
+            self.catalog.update(rows, account_home)
         home_backups = os.getenv("HST_HOME_BACKUPS") == "1"
         for name, row in rows.items():
             cron = adapters.cron_summary(root, name)
