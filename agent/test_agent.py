@@ -86,6 +86,18 @@ class AgentTests(unittest.TestCase):
         rows["bob"]["domains"].append("alpha.example")
         self.assertEqual(logreader.inspect(self.root, rows, offsets, when)[0], [])
 
+    def test_scoped_inspection_reads_real_log_evidence(self):
+        from agent.inspection import inspect_account, error_time
+        rows,_ = adapters.discover(self.root)
+        self.put("proc/31/status","Uid: 1001\nVmRSS: 512 kB\n")
+        prefix="[Thu Jan 01 10:00:00.001200 2026] [authz_core:error] [pid 17] [client 127.0.0.1] AH01630: client denied by server configuration: "
+        self.put("etc/apache2/logs/error_log",prefix+"/home/bob/secret\n"+prefix+"/home/alice/private\n")
+        payload=inspect_account(rows["alice"],rows,"/home/alice",dict(stamp=error_time(prefix.encode()),domain="alpha.example",kind="http_403"),self.root)
+        records=[item for source in payload["sources"] for item in source["records"]]
+        assert len(records)==1 and records[0]["excerpt"]=="Apache AH01630"
+        assert records[0]["scope"]=="account" and "private" not in json.dumps(records)
+        assert payload["metrics"]["memory_bytes"]==524288
+
     def test_cron_backup_and_lve(self):
         self.put("var/spool/cron/alice", "PASSWORD=x\n@daily /bin/private\n*/5 * * * * /secret\n")
         self.assertEqual(adapters.cron_summary(self.root,"alice"),{"count":2,"schedules":["@daily","*/5 * * * *"]})

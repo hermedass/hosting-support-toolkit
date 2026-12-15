@@ -154,9 +154,22 @@ def test_account_live_samples_and_diagnosis(hub):
     report = client.get(path+f"/logs/{event['id']}/diagnosis").json()
     assert report["event"]["id"] == event["id"] and report["possible_causes"]
     assert any("PHP" in e["detail"] for e in report["evidence"])
+    url = path+f"/inspect?event_id={event['id']}"
+    job = client.post(url,headers=headers)
+    assert job.status_code == 202
+    jid = job.json()["id"]
+    assert client.post(url,headers=headers).json()["id"] == jid
+    assert client.get(api+"/agent/inspections",headers=other).json()==[]
+    assert client.get(api+"/agent/operations",headers=agent).json()==[]
+    claimed, = client.get(api+"/agent/inspections",headers=agent).json()
+    assert claimed["id"]==jid and claimed["params"]["kind"]=="http_503"
+    result = {"observed_at":data["observed_at"],"metrics":{"memory_bytes":0},"sources":[]}
+    assert client.post(f"{api}/agent/operations/{jid}",headers=agent,json={"status":"success","result":result}).status_code==200
+    assert client.get(f"{api}/operations/{jid}").json()["result"]==result
     assert client.post(api+"/agent/batches", json=batch(), headers=other).status_code == 200
     other_aid = next(a["id"] for a in client.get(api+"/accounts").json() if a["id"]!=aid)
     assert client.get(f"{api}/accounts/{other_aid}/logs/{event['id']}/diagnosis").status_code == 404
+    assert client.post(f"{api}/accounts/{other_aid}/inspect?event_id={event['id']}",headers=headers).status_code==404
     other_event, = client.get(f"{api}/accounts/{other_aid}/logs").json()
     unknown = client.get(f"{api}/accounts/{other_aid}/logs/{other_event['id']}/diagnosis").json()
     assert unknown["possible_causes"] == []

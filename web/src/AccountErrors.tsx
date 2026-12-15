@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import {Inspection} from './Inspection'
 import {api, Empty, State, fa, label, when, useLoad, type Row} from './shared'
 
 function Explanation({id,event,close}:{id:string,event:number,close:()=>void}) {
@@ -8,6 +9,7 @@ function Explanation({id,event,close}:{id:string,event:number,close:()=>void}) {
     {value ? <><small>{when(value.event.observed_at)} · {value.event.domain}</small><p>{value.summary}</p>
       {value.possible_causes.length>0&&<><h3>علت‌های محتمل</h3><ul>{value.possible_causes.map((m:string)=><li key={m}>{m}</li>)}</ul></>}
       {value.evidence.length>0&&<><h3>شواهد در فاصلهٔ دو دقیقه از خطا</h3><dl>{value.evidence.map((e:Row,i:number)=><div key={i}><dt>{e.label}</dt><dd>{e.detail} · <small>{when(e.observed_at)}</small></dd></div>)}</dl></>}
+      <Inspection key={event} id={id} event={event}/>
       <h3>قدم بعدی بررسی</h3><ul>{value.next_steps.map((s:string)=><li key={s}>{s}</li>)}</ul>
     </> : <State error={error}/>}
   </section>

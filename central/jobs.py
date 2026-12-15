@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from .access import (agent, audit, connection, consume_factor, current, iso,
                      role_at_least, scoped, scoped_row)
 from .contracts import NewOperation, OperationResult
-from .db import Account, Operation, Server, now
+from .db import Account, LogEvent, Operation, Server, now
 
 router = APIRouter()
 
@@ -94,6 +94,34 @@ def operations(server_id:int=None,limit:int=Query(100,ge=1,le=500),offset:int=Qu
     return [view(row) for row in db.scalars(query)]
 
 
+@router.post("/accounts/{account_id}/inspect",status_code=202)
+def inspect_now(account_id:int,event_id:int=None,user=Depends(current),db=Depends(connection)):
+    import uuid
+    account = scoped_row(db,Account,account_id,user)
+    db.refresh(account,with_for_update=True)
+    uid = account.snapshot.get("uid")
+    if not account.active or not uid:
+        raise HTTPException(409,"شناسهٔ فعال این حساب در دسترس نیست.")
+    params = {}
+    if event_id is not None:
+        event = db.get(LogEvent,event_id)
+        if not event or (event.account_id,event.server_id)!=(account.id,account.server_id):
+            raise HTTPException(404,"رویداد این حساب پیدا نشد.")
+        params = dict(event_id=event.id,domain=event.data.get("domain"),kind=event.data.get("kind"),stamp=event.observed)
+    pending = select(Operation).where(Operation.account_id==account.id,Operation.kind=="account_inspect",
+        Operation.status.in_(("pending","running")),Operation.created>=now()-45)
+    for row in db.scalars(pending):
+        if row.params==params and row.account_uid==uid:
+            return view(row)
+    job = Operation(operator_id=user.id,account_id=account.id,server_id=account.server_id,account_uid=uid,
+        request_key=str(uuid.uuid4()),params=params,kind="account_inspect",status="pending",created=now(),updated=now())
+    db.add(job)
+    db.flush()
+    audit(db,user.username,"account_inspection_requested",job.id,account.server_id)
+    db.commit()
+    return view(job)
+
+
 @router.get("/operations/{op_id}")
 def operation(op_id:int,user=Depends(current),db=Depends(connection)):
     return view(scoped_row(db,Operation,op_id,user))
@@ -101,12 +129,22 @@ def operation(op_id:int,user=Depends(current),db=Depends(connection)):
 
 @router.get("/agent/operations")
 def claim(catalog:bool=False,server=Depends(agent),db=Depends(connection)):
+    return claim_kind("backup_catalog" if catalog else None,server,db)
+
+
+@router.get("/agent/inspections")
+def claim_inspection(server=Depends(agent),db=Depends(connection)):
+    return claim_kind("account_inspect",server,db)
+
+
+def claim_kind(kind,server,db):
     jobs = []
     query = select(Operation,Account).join(Account).where(Operation.server_id==server.id,
-            (Operation.kind=="backup_catalog") if catalog else (Operation.kind!="backup_catalog"),
-            Operation.status=="pending").order_by(Operation.id).limit(1 if catalog else 4).with_for_update()
+            Operation.kind==kind if kind else Operation.kind.not_in(("backup_catalog","account_inspect")),
+            Operation.status=="pending").order_by(Operation.id).limit(1 if kind else 4).with_for_update()
     for row, account in db.execute(query):
-        if not account.active or row.created<now()-900 or account.observed<now()-180 or account.snapshot.get("uid")!=row.account_uid:
+        if (not account.active or row.created<now()-(45 if kind=="account_inspect" else 900) or
+                (kind!="account_inspect" and account.observed<now()-180) or account.snapshot.get("uid")!=row.account_uid):
             row.status,row.result = "failed",{"reason":"Account identity changed or request expired"}
         else:
             row.status = "running"

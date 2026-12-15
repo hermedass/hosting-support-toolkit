@@ -6,7 +6,7 @@ import {api, Empty, metric, when, type Row} from './shared'
 type Reading = {observed_at: string, metrics: Record<string, number>}
 type LiveData = {samples: Reading[], active: boolean, uid_available: boolean}
 
-export function LiveMemory({id, snapshot}: {id: string, snapshot: Row}) {
+export function LiveMemory({id, snapshot, reading, history}: {id:string, snapshot:Row, reading?:Row, history:Row[]}) {
   const [data, setData] = useState<LiveData>()
   const [error, setError] = useState('')
   const [source, setSource] = useState('memory_bytes')
@@ -30,8 +30,12 @@ export function LiveMemory({id, snapshot}: {id: string, snapshot: Row}) {
     document.addEventListener('visibilitychange', read)
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', read) }
   }, [id])
-  const rows = data?.samples ?? []
-  const points = rows.flatMap(r => typeof r.metrics[source] === 'number' ?
+  const recent = [...(data?.samples ?? [])]
+  if(reading && Date.parse(reading.observed_at)>Date.now()-900000)recent.push(reading as Reading)
+  const historical = !recent.some(r=>typeof r.metrics[source]==='number')
+  const rows = historical ? history : recent
+  const ordered = [...new Map(rows.map(r=>[Date.parse(r.observed_at),r])).entries()].sort((a,b)=>a[0]-b[0]).map(([,r])=>r)
+  const points = ordered.flatMap(r => typeof r.metrics[source] === 'number' ?
     [{t: Date.parse(r.observed_at), v:r.metrics[source]}] : [])
   const last = points.at(-1)
   const end = last?.t ?? Date.now()
@@ -40,12 +44,13 @@ export function LiveMemory({id, snapshot}: {id: string, snapshot: Row}) {
   const ceiling = Math.max(1024 * 1024, peak)
   const x = (t: number) => 78 + 754 * (t-start)/(end-start)
   const y = (v: number) => 145 - 122 * v/ceiling
-  const line = points.map((p,i) => (i && p.t-points[i-1].t<=35000 ? 'L' : 'M') + x(p.t)+' '+y(p.v)).join(' ')
+  const gap = historical?Math.max(180000,3*(end-start)/Math.max(1,points.length-1)):35000
+  const line = points.map((p,i) => (i && p.t-points[i-1].t<=gap ? 'L' : 'M') + x(p.t)+' '+y(p.v)).join(' ')
   const time = (t: number) => new Date(t).toLocaleTimeString('fa-IR')
   const selected = points.find(p => p.t === cursor) ?? last
   const late = !!last && Date.now()-last.t>45000
   return <section className="live-memory">
-    <div className="section"><div><h2><Activity size={18}/> مصرف RAM حساب</h2><small>پایش ۱۵ثانیه‌ای · ۱۵ دقیقهٔ اخیر</small></div>
+    <div className="section"><div><h2><Activity size={18}/> مصرف RAM حساب</h2><small>{historical&&last?'تاریخچهٔ پایش دوره‌ای · در انتظار نمونهٔ زنده':'پایش ۱۵ثانیه‌ای · ۱۵ دقیقهٔ اخیر'}</small></div>
       <label>منبع حافظه <select value={source} onChange={e=>setSource(e.target.value)}>
         <option value="memory_bytes">مجموع RSS پردازش‌های حساب</option>
         {(rows.some(r=>r.metrics.lve_memory_bytes!=null)||source==='lve_memory_bytes') && <option value="lve_memory_bytes">حافظهٔ CloudLinux LVE</option>}
@@ -53,7 +58,7 @@ export function LiveMemory({id, snapshot}: {id: string, snapshot: Row}) {
     {error && <div className="error" role="status">{error}</div>}
     {last ? <>
       <div className="ram-values"><div><small>آخرین مقدار</small><strong>{metric(source,last.v)}</strong></div><div><small>اوج در نمودار</small><b>{metric(source,peak)}</b></div><div><small>زمان نمونه</small><b>{time(last.t)}</b></div></div>
-      {late && <small role="status">نمونهٔ تازه‌ای از Agent نرسیده است.</small>}
+      {late && <small role="status">نمونهٔ تازه‌ای از Agent نرسیده است. برای دریافت مقدار فعلی «بررسی لحظه‌ای» را بزنید.</small>}
       <svg className="ram-chart" direction="ltr" viewBox="0 0 850 174" role="img" aria-label="نمودار زمانی مصرف حافظهٔ حساب"
         onPointerMove={e=>{const svg=e.currentTarget, matrix=svg.getScreenCTM(); if(!matrix)return; const px=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse()).x; setCursor(points.reduce((a,b)=>Math.abs(x(a.t)-px)<Math.abs(x(b.t)-px)?a:b).t)}}
         onPointerLeave={()=>setCursor(undefined)}>

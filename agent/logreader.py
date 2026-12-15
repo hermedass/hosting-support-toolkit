@@ -4,9 +4,15 @@ import datetime as dt
 import os
 import re
 from .adapters import regular
+from .inspection import error_time
 
 HTTP = re.compile(rb'^[^\r\n]*?\[([^\]]+)\]\s+"[^"\r\n]*"\s+([1-5]\d\d)\s+')
 PHP_SIGNALS = [
+    (b"ah01630:", "apache_access_rule", "warning", "AH01630: client denied by server configuration"),
+    (b"ah01797:", "apache_access_rule", "warning", "AH01797: client denied by server configuration"),
+    (b"ah01276:", "directory_index", "warning", "AH01276: Cannot serve directory"),
+    (b"modsecurity: access denied", "waf_denied", "warning", "ModSecurity: Access denied"),
+    (b"ah01079:", "backend_connect", "critical", "AH01079: failed to make connection to backend"),
     (b"allowed memory size", "php_memory", "critical", "PHP memory limit exhausted"),
     (b"maximum execution time", "php_timeout", "warning", "PHP execution time limit exceeded"),
     (b"php fatal error", "php_fatal", "critical", "PHP fatal error"),
@@ -50,7 +56,8 @@ def inspect(root, accounts, previous, observed_at):
             base = root / "etc/apache2/logs/domlogs"
             if not base.is_dir():
                 base = root / "usr/local/apache/domlogs"
-            candidates = [(base / host, "access"), (base / (host + "-ssl_log"), "access")]
+            candidates = [(base / host, "access"), (base / (host + "-ssl_log"), "access"),
+                          (base / (host + "-error_log"), "error")]
         elif row["panel"] == "DirectAdmin":
             bases = [root / "var/log/httpd/domains", root / "var/log/nginx/domains"]
             candidates = [(b / (host + ".error.log"), "error") for b in bases]
@@ -101,6 +108,9 @@ def inspect(root, accounts, previous, observed_at):
                     if not signal:
                         continue
                     _, kind, severity, message = signal
+                    parsed = error_time(line)
+                    if parsed is not None:
+                        timestamp = dt.datetime.fromtimestamp(parsed,dt.timezone.utc).isoformat()
                 if kind not in grouped:
                     grouped[kind] = dict(username=name, domain=host, source=source, kind=kind,
                                          severity=severity, message=message, observed_at=timestamp,
