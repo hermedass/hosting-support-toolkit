@@ -18,6 +18,9 @@
 .inspect-values span,.log-proof { border:1px solid var(--line); border-radius:8px; padding:6px 12px; margin-block:8px; }
 .log-proof { display:grid; gap:3px; }
 .log-proof code { justify-self:start; color:var(--teal); }
+.spark-times { justify-content:space-between; color:var(--muted); font-variant-numeric:tabular-nums; }
+.inspect-verdict { display:block; margin-block:10px; }
+.copy-evidence { margin-inline:12px; }
 .account-errors { margin-block: 18px; }
 .account-errors .search { display:flex; max-width:540px; margin-bottom:14px; padding:4px 8px; }
 .account-errors .subitem { border-inline-start:3px solid var(--teal); margin-block:16px; }

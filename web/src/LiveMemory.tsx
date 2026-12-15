@@ -1,12 +1,13 @@
 import {useEffect, useState} from 'react'
 import {Activity} from 'lucide-react'
+import {ResourceCharts} from './ResourceCharts'
 import './live-memory.css'
 import {api, Empty, metric, when, type Row} from './shared'
 
 type Reading = {observed_at: string, metrics: Record<string, number>}
 type LiveData = {samples: Reading[], active: boolean, uid_available: boolean}
 
-export function LiveMemory({id, snapshot, reading, history}: {id:string, snapshot:Row, reading?:Row, history:Row[]}) {
+export function LiveMemory({id, snapshot, reading, history,hours}: {id:string, snapshot:Row, reading?:Row, history:Row[],hours:number}) {
   const [data, setData] = useState<LiveData>()
   const [error, setError] = useState('')
   const [source, setSource] = useState('memory_bytes')
@@ -35,6 +36,12 @@ export function LiveMemory({id, snapshot, reading, history}: {id:string, snapsho
   const historical = !recent.some(r=>typeof r.metrics[source]==='number')
   const rows = historical ? history : recent
   const ordered = [...new Map(rows.map(r=>[Date.parse(r.observed_at),r])).entries()].sort((a,b)=>a[0]-b[0]).map(([,r])=>r)
+  const liveMap=new Map<number,Row>()
+  for(const r of recent){
+    const t=Date.parse(r.observed_at)
+    liveMap.set(t,{...r,metrics:{...liveMap.get(t)?.metrics,...r.metrics}})
+  }
+  const liveRows=Array.from(liveMap.values()).sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at))
   const points = ordered.flatMap(r => typeof r.metrics[source] === 'number' ?
     [{t: Date.parse(r.observed_at), v:r.metrics[source]}] : [])
   const last = points.at(-1)
@@ -49,7 +56,7 @@ export function LiveMemory({id, snapshot, reading, history}: {id:string, snapsho
   const time = (t: number) => new Date(t).toLocaleTimeString('fa-IR')
   const selected = points.find(p => p.t === cursor) ?? last
   const late = !!last && Date.now()-last.t>45000
-  return <section className="live-memory">
+  return <><section className="live-memory">
     <div className="section"><div><h2><Activity size={18}/> مصرف RAM حساب</h2><small>{historical&&last?'تاریخچهٔ پایش دوره‌ای · در انتظار نمونهٔ زنده':'پایش ۱۵ثانیه‌ای · ۱۵ دقیقهٔ اخیر'}</small></div>
       <label>منبع حافظه <select value={source} onChange={e=>setSource(e.target.value)}>
         <option value="memory_bytes">مجموع RSS پردازش‌های حساب</option>
@@ -72,5 +79,5 @@ export function LiveMemory({id, snapshot, reading, history}: {id:string, snapsho
       <Empty>{data?.active===false?'این حساب دیگر فعال نیست.':data?.uid_available===false?'شناسهٔ کاربر لینوکس برای این حساب در دسترس نیست.':Date.now()-openedAt>45000?'نمونهٔ زنده دریافت نشده است. اتصال و نسخهٔ Agent این سرور را بررسی کنید.':'در انتظار اولین نمونهٔ RAM از Agent…'}</Empty>
       {snapshot.metrics?.[source]!=null && <small>آخرین نمونهٔ پایش دوره‌ای · {metric(source,snapshot.metrics[source])} · {when(snapshot.observed_at)}</small>}
     </>}
-  </section>
+  </section><ResourceCharts live={liveRows} history={history} hours={hours}/></>
 }

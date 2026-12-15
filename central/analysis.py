@@ -1,11 +1,21 @@
 """Time-localized evidence for support reports. No customer data leaves the hub."""
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from .access import iso
-from .db import LogEvent, Sample, now
+from .db import LogEvent, Operation, Sample, now
 
 
 def event_view(row):
     return {**row.data, "id":row.id, "observed_at":iso(row.observed)}
+
+
+def log_record(row):
+    data=row.data
+    fields=[data.get("method"),data.get("message"),data.get("domain")]
+    for key,title in (("response_bytes","اندازهٔ پاسخ (بایت)"),("rule_id","Rule ID"),("phase","Phase"),
+                      ("transaction_id","Transaction ID"),("warning_rules","قواعد هشداردهندهٔ همین تراکنش"),("log_file","فایل")):
+        if data.get(key):
+            fields.append(title+" "+str(data[key]))
+    return " · ".join(str(v) for v in fields if v)
 
 
 SIGNALS = {
@@ -32,16 +42,21 @@ def diagnose_event(db, event):
     related = select(LogEvent).where(*scope, LogEvent.observed.between(*bounds),
         LogEvent.data["kind"].as_string().in_(relevant), LogEvent.id!=event.id)
     if event.data.get("domain"):
-        related = related.where(LogEvent.data["domain"].as_string()==event.data["domain"])
+        related = related.where(or_(LogEvent.data["domain"].as_string()==event.data["domain"],
+            (LogEvent.data["domain"].as_string().is_(None)) & (LogEvent.data["source"].as_string()=="apache_error")))
     evidence = [dict(label=event.data.get("source") or "لاگ ثبت‌شده",
-                     detail=str(event.data.get("message") or kind or "")+" · "+str(event.data.get("domain") or "")+
-                     " · تعداد "+str(event.data.get("count",1)), observed_at=iso(stamp))]
+                     detail=log_record(event)+" · تعداد "+str(event.data.get("count",1)), observed_at=iso(stamp))]
     causes = []
     for row in db.scalars(related.order_by(LogEvent.observed.desc()).limit(25)):
+        if row.data.get("method") and event.data.get("method") and row.data["method"]!=event.data["method"]:
+            continue
+        if row.data.get("code") and kind and kind.startswith("http_") and kind!="http_"+row.data["code"]:
+            continue
         explanation = SIGNALS[row.data["kind"]]
         if explanation not in causes:
             causes.append(explanation)
-            evidence.append(dict(label="لاگ نزدیک به خطا", detail=str(row.data.get("message") or explanation), observed_at=iso(row.observed)))
+        evidence.append(dict(label="رکورد نزدیک زمانی · "+("همین دامنه" if row.data.get("domain") else "سطح حساب"),
+                             detail=log_record(row),observed_at=iso(row.observed)))
     query = select(Sample).where(Sample.account_id==event.account_id, Sample.server_id==event.server_id,
                                  Sample.observed.between(*bounds)).order_by(Sample.observed, Sample.id)
     samples = list(db.scalars(query))
@@ -73,7 +88,17 @@ def diagnose_event(db, event):
     if kind not in SIGNALS:
         summary += (" این نشانه‌های نزدیک به رویداد می‌توانند به تشخیص علت کمک کنند."
                     if causes else " علت در رویداد ذخیره‌شده ذکر نشده است.")
-    return dict(event=event_view(event),summary=summary,possible_causes=causes,evidence=evidence,next_steps=steps)
+    if kind in SIGNALS:
+        verdict="علت ثبت‌شده در همین رکورد"
+    elif causes:
+        verdict="نشانهٔ هم‌زمان · ارتباط با همین درخواست قطعی نیست"
+    else:
+        verdict="علت این درخواست در شواهد ذخیره‌شده مشخص نیست"
+    last_check = db.scalar(select(Operation).where(Operation.server_id==event.server_id,Operation.account_id==event.account_id,
+        Operation.kind=="account_inspect",Operation.status=="success",Operation.params["event_id"].as_integer()==event.id)
+        .order_by(Operation.updated.desc(),Operation.id.desc()).limit(1))
+    return dict(event=event_view(event),summary=summary,verdict=verdict,possible_causes=causes,evidence=evidence,
+                next_steps=steps,last_inspection=last_check.result if last_check else None)
 
 
 def correlate(db, account, hours=24):

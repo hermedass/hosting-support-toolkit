@@ -98,6 +98,35 @@ class AgentTests(unittest.TestCase):
         assert records[0]["scope"]=="account" and "private" not in json.dumps(records)
         assert payload["metrics"]["memory_bytes"]==524288
 
+    def test_waf_evidence_survives_split_collection(self):
+        from agent import waf
+        path=self.put(waf.RELATIVE,"existing\n")
+        owners={"alpha.example":{"alice"}}
+        a,b,c={},{},{}
+        assert waf.collect(self.root,owners,{},a)==[]
+        with path.open("ab") as f:
+            f.write(b'--abc01234-A--\n[15/Dec/2026:19:41:53 +0330] tx-test-12 127.0.0.1 80 127.0.0.2 80\n'
+                    b'--abc01234-B--\nPOST /?private=secret HTTP/1.1\nHost: alpha.example\nCookie: confidential\n')
+        assert waf.collect(self.root,owners,a,b)==[]
+        with path.open("ab") as f:
+            f.write(b'--abc01234-H--\nMessage: Access denied with code 403 (phase 2). [id "12345"]\n--abc01234-Z--\n')
+        event,=waf.collect(self.root,owners,b,c)
+        assert (event["method"],event["rule_id"],event["transaction_id"],event["username"])==("POST","12345","tx-test-12","alice")
+        assert not any(word in json.dumps([a,b,c,event]) for word in ("secret","confidential"))
+        assert waf.collect(self.root,{"alpha.example":{"alice","bob"}},b,{})==[]
+
+    def test_live_request_interval(self):
+        from agent.live import web_interval
+        target=dict(account_id=7,username="alice",uid=1001)
+        log=self.put("etc/apache2/logs/domlogs/alpha.example","")
+        counts,state=web_interval(self.root,[target],{})
+        assert counts=={}
+        with log.open("ab") as f:
+            f.write(b'127.0.0.1 - - [15/Dec/2026:19:41:53 +0330] "GET / HTTP/1.1" 503 2\n')
+        counts,state=web_interval(self.root,[target],state)
+        assert counts[7]=={"http_requests":1,"http_5xx":1}
+        assert web_interval(self.root,[target],state)[0][7]["http_requests"]==0
+
     def test_cron_backup_and_lve(self):
         self.put("var/spool/cron/alice", "PASSWORD=x\n@daily /bin/private\n*/5 * * * * /secret\n")
         self.assertEqual(adapters.cron_summary(self.root,"alice"),{"count":2,"schedules":["@daily","*/5 * * * *"]})

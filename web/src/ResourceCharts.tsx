@@ -1,3 +1,4 @@
+import {useState} from 'react'
 import {Cpu, Layers, Globe, TriangleAlert} from 'lucide-react'
 import {fa, metric, when, type Row} from './shared'
 
@@ -8,8 +9,14 @@ const series = [
   {key:'http_5xx',title:'خطای 5xx در هر نمونه',color:'#f2956d',Icon:TriangleAlert},
 ]
 
-export function ResourceCharts({rows,hours}:{rows:Row[],hours:number}){
-  return <section aria-label="نمودارهای مصرف حساب" className="resource-charts">{series.map(({key,title,color,Icon})=>{
+export function ResourceCharts({history,live,hours}:{history:Row[],live:Row[],hours:number}){
+  const [mode,choose]=useState<'live'|'history'>('live')
+  const rows=mode==='live'?live:history
+  const time=(stamp:number)=>new Date(stamp).toLocaleTimeString('fa-IR')
+  return <><div className="section chart-mode"><h2>مصرف حساب</h2><div className="segments">
+    <button className={mode==='live'?'active':''} onClick={()=>choose('live')}>زنده · هر ۱۵ ثانیه</button>
+    <button className={mode==='history'?'active':''} onClick={()=>choose('history')}>تاریخچه · {fa(hours)} ساعت</button>
+  </div></div><section aria-label="نمودارهای مصرف حساب" className="resource-charts">{series.map(({key,title,color,Icon})=>{
     const data=rows.flatMap(r=>typeof r.metrics?.[key]==='number'?[{v:r.metrics[key],t:Date.parse(r.observed_at)}]:[])
     const peak=Math.max(0,...data.map(p=>p.v)), last=data.at(-1)
     const from=data[0]?.t??0, span=Math.max(1,(last?.t??0)-from)
@@ -17,7 +24,7 @@ export function ResourceCharts({rows,hours}:{rows:Row[],hours:number}){
     const y=(v:number)=>56-49*v/Math.max(1,peak)
     const segments:string[][]=[]
     for(let i=0;i<data.length;i++){
-      if(!i||data[i].t-data[i-1].t>Math.max(180000,hours*10000))segments.push([])
+      if(!i||data[i].t-data[i-1].t>(mode==='live'?35000:Math.max(180000,hours*10000)))segments.push([])
       segments[segments.length-1].push(x(data[i].t)+','+y(data[i].v))
     }
     return <article key={key} style={{borderTopColor:color}}>
@@ -30,8 +37,10 @@ export function ResourceCharts({rows,hours}:{rows:Row[],hours:number}){
           <polygon points={points[0].split(',')[0]+',56 '+points.join(' ')+' '+points[points.length-1].split(',')[0]+',56'} fill={'url(#fill-'+key+')'}/>
           <polyline points={points.join(' ')} fill="none" stroke={color} strokeLinejoin="round" strokeWidth="2"/>
         </g>)}
-        {data.map(p=><circle key={p.t} cx={x(p.t)} cy={y(p.v)} r="1.6" fill={color}><title>{when(p.t)+' · '+metric(key,p.v)}</title></circle>)}</svg>:<p>نمونه‌ای در این بازه ثبت نشده است.</p>}
-      <small>{fa(hours)} ساعت اخیر{last?' · اوج '+metric(key,peak):''}</small>
+        {data.map(p=><circle key={p.t} cx={x(p.t)} cy={y(p.v)} r="1.6" fill={color}><title>{when(p.t)+' · '+metric(key,p.v)}</title></circle>)}</svg>:<p>{mode==='live'?'نمونهٔ زندهٔ این سنجه دریافت نشده':'نمونه‌ای در این بازه ثبت نشده است.'}</p>}
+      {last&&<div className="spark-times" dir="ltr"><small>{time(from)}</small><small>{time(last.t)}</small></div>}
+      <small>{mode==='live'?'۱۵ دقیقهٔ اخیر':fa(hours)+' ساعت اخیر'}{last?' · اوج '+metric(key,peak):''}
+      {last&&mode==='live'&&Date.now()-last.t>45000?' · داده قدیمی است':''}</small>
     </article>
-  })}</section>
+  })}</section></>
 }

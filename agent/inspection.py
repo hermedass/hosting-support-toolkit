@@ -6,11 +6,57 @@ import re
 import stat
 import time
 
-from . import adapters, live
+from . import adapters, live, waf
 
 UTC = dt.timezone.utc
 WINDOW = 120
 TAIL = 1024 * 1024
+
+
+def line_time(line, source):
+    if source in ("access","waf"):
+        match = ACCESS.search(line) if source=="access" else waf.HEADER.match(line)
+        if match:
+            try:
+                return int(dt.datetime.strptime(match[1].decode("ascii"),"%d/%b/%Y:%H:%M:%S %z").timestamp())
+            except (UnicodeError,ValueError):
+                pass
+        return None
+    return error_time(line)
+
+
+def log_window(f, source, stamp, historical):
+    """Seek near the requested time in chronological logs. Report the actual bytes and timestamps inspected."""
+    size = os.fstat(f.fileno()).st_size
+    limit = 4*TAIL
+    start = max(0,size-limit)
+    if historical and size>limit:
+        low,high = 0,size
+        while high-low>limit//2:
+            mid = (low+high)//2
+            f.seek(mid)
+            probe = f.read(128*1024).splitlines()[1:-1]
+            found = next((t for line in probe if (t:=line_time(line,source)) is not None),None)
+            if found is None:
+                break
+            if found < stamp-WINDOW:
+                low=mid
+            else:
+                high=mid
+            start=max(0,min(size-limit,low-128*1024))
+    f.seek(start)
+    block=f.read(limit)
+    lines=block.splitlines()
+    if start:
+        lines=lines[1:]
+    if block and not block.endswith(b"\n"):
+        lines=lines[:-1]
+    coverage=dict(partial=size>len(block),bytes_scanned=len(block),from_offset=start,file_bytes=size)
+    for key,sequence in (("first_timestamp",lines),("last_timestamp",reversed(lines))):
+        found=next((t for line in sequence if (t:=line_time(line,source)) is not None),None)
+        if found is not None:
+            coverage[key]=dt.datetime.fromtimestamp(found,UTC).isoformat()
+    return lines,coverage
 
 
 def account_log(path, home, uid):
@@ -143,7 +189,8 @@ def inspect_account(row, accounts, home, params, root=Path("/")):
             if not base.is_dir():
                 base = root/"usr/local/apache/domlogs"
             source_files.extend([(base/target,"access"),(base/(target+"-ssl_log"),"access"),
-                                 (base/(target+"-error_log"),"error"),(root/"etc/apache2/logs/error_log","shared")])
+                                 (base/(target+"-error_log"),"error"),(root/"etc/apache2/logs/error_log","shared"),
+                                 (root/waf.RELATIVE,"waf")])
         elif row["panel"]=="DirectAdmin":
             for server in ("httpd","nginx"):
                 base = root/"var/log"/server/"domains"
@@ -158,21 +205,39 @@ def inspect_account(row, accounts, home, params, root=Path("/")):
                             if s!="tenant" and p.with_name(p.name+".1").is_file())
     logs = []
     for path,source in source_files:
-        summary = dict(file=str(path),matches=0,records=[])
+        summary = dict(file=str(path),source=source,matches=0,records=[])
         try:
             with (account_log(path,home,row["uid"]) if source=="tenant" else adapters.regular(path)) as f:
-                size = os.fstat(f.fileno()).st_size
-                f.seek(max(0,size-TAIL))
-                if f.tell():
-                    f.readline(TAIL)
-                lines = f.read(TAIL).splitlines()
+                lines,coverage = log_window(f,source,stamp,bool(params.get("event_id")))
         except OSError as exc:
             summary["state"] = "missing" if isinstance(exc,FileNotFoundError) else "unreadable"
         else:
             summary["state"] = "readable"
-            summary["partial"] = size>TAIL
-            matches = [hit for line in lines if len(line)<=16384 and
-                       (hit:=evidence(line,source,stamp,params.get("kind") or "",home,target))]
+            summary.update(coverage)
+            if source=="waf":
+                matches = []
+                records,_ = waf.parse(lines,{})
+                for r in records:
+                    ts = int(dt.datetime.fromisoformat(r["observed_at"]).timestamp())
+                    if params.get("transaction_id") and params["transaction_id"]!=r["transaction_id"]:
+                        continue
+                    if params.get("method") and r.get("method") and params["method"]!=r["method"]:
+                        continue
+                    if (r["domain"]!=target or abs(ts-stamp)>WINDOW or
+                        (str(params.get("kind")).startswith("http_") and params["kind"]!="http_"+r["code"])):
+                        continue
+                    matches.append(dict(stamp=ts,observed_at=r["observed_at"],scope="domain",
+                        match_type="transaction" if params.get("transaction_id") else "nearby",transaction_id=r["transaction_id"],
+                        detail="ModSecurity این تراکنش را مسدود کرده است.",
+                        excerpt="HTTP "+r["code"]+" · rule "+r.get("rule_id","—")+" · phase "+r["phase"]+
+                                " · transaction "+r["transaction_id"]+
+                                (" · warnings "+", ".join(r["warnings"]) if r.get("warnings") else "")))
+            else:
+                matches = [hit for line in lines if len(line)<=16384 and
+                           (hit:=evidence(line,source,stamp,params.get("kind") or "",home,target))]
+                if source=="access" and params.get("method"):
+                    matches=[r for r in matches if r["excerpt"].startswith(params["method"]+" · ") and
+                             (not params.get("response_bytes") or r["excerpt"].endswith(" · "+params["response_bytes"]+" B"))]
             summary.update(matches=len(matches),records=sorted(matches,key=lambda e:abs(e["stamp"]-stamp))[:5])
         logs.append(summary)
     readings = live.sample([dict(username=name,uid=row["uid"],account_id=1)],root)

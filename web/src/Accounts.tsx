@@ -5,7 +5,6 @@ import {Assistant,Timeline} from './Insights'
 import {LiveMemory} from './LiveMemory'
 import {AccountErrors} from './AccountErrors'
 import {Inspection} from './Inspection'
-import {ResourceCharts} from './ResourceCharts'
 export function AccountList({server,search,setSearch,tick,target='overview',heading}:{target?:string,heading?:string,server:string,search:string,setSearch:(s:string)=>void,tick:number}){
  const [page,setPage]=useState(0),limit=50
  const query=new URLSearchParams({q:search,limit:String(limit),offset:String(page*limit)})
@@ -52,7 +51,7 @@ export function Account({id,hours,tick,role,initialTab,eventId}:{initialTab?:str
  try{if(note){await api('/accounts/'+id+'/notes','POST',{text:d.get('text')});notify('یادداشت ثبت شد.')}else{const r=await api('/operations','POST',{account_id:id,kind:op,confirmation:true,idempotency_key:crypto.randomUUID(),...(op!=='diagnostics'?{otp:d.get('otp')}:{}),params:op==='restore_preview'?{backup_id:d.get('backup_id')}:{}});notify('عملیات ثبت شد · '+r.id)}f.reset();bump(c=>c+1)}catch(err){notify((err as Error).message)}finally{wait(false)}}
  if(!a)return <State error={error}/>
  return <><a href="#accounts" className="back"><ArrowRight size={16}/> حساب‌های هاستینگ</a><section className="card"><div className="section"><div><h2 dir="auto">{a.username}</h2><small>{a.server_name} · {fmt(a.domain)}</small></div><span className="pill">{label(a.status??'unknown')}</span></div>{a.stale&&<div className="notice">آخرین دادهٔ این حساب قدیمی است · {when(a.observed_at)}</div>}<div className="tabs">{Object.entries(tabs).map(([k,v])=><button key={k} className={tab===k?'active':''} onClick={()=>{location.hash='account/'+id+'/'+k;setRestore(null);notify('')}}>{v}</button>)}</div>
- {monitor&&<><Inspection id={id} onReading={setReading}/><LiveMemory id={id} snapshot={a} reading={reading} history={h.value??[]}/>{h.value?<ResourceCharts rows={h.value} hours={hours}/>:<State error={h.error}/>}</>}
+ {monitor&&<><Inspection id={id} onReading={setReading}/><LiveMemory id={id} snapshot={a} reading={reading} history={h.value??[]} hours={hours}/>{h.error&&<State error={h.error}/>}</>}
  {tab==='overview'&&<AccountErrors id={id} hours={hours} compact/>}
  {tab==='overview'&&<Fields data={Object.fromEntries(['username','domain','server_name','status','package','panel','last_seen'].filter(k=>a[k]!=null).map(k=>[k,a[k]]))}/>}
  {tab==='resources'&&<Fields data={metrics}/>}

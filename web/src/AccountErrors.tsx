@@ -6,10 +6,10 @@ function Explanation({id,event,close}:{id:string,event:number,close:()=>void}) {
   const {value,error} = useLoad<Row>(()=>api('/accounts/'+id+'/logs/'+event+'/diagnosis'),id+':'+event)
   return <section className="subitem" aria-label="بررسی خطا">
     <div className="section"><h2>بررسی {value?.event?.message ?? 'خطا'}</h2><button onClick={close}>بستن</button></div>
-    {value ? <><small>{when(value.event.observed_at)} · {value.event.domain}</small><p>{value.summary}</p>
+    {value ? <><strong className="inspect-verdict">{value.verdict}</strong><small>زمان خطا · {when(value.event.observed_at)} · {value.event.domain}</small><p>{value.summary}</p>
       {value.possible_causes.length>0&&<><h3>علت‌های محتمل</h3><ul>{value.possible_causes.map((m:string)=><li key={m}>{m}</li>)}</ul></>}
       {value.evidence.length>0&&<><h3>شواهد در فاصلهٔ دو دقیقه از خطا</h3><dl>{value.evidence.map((e:Row,i:number)=><div key={i}><dt>{e.label}</dt><dd>{e.detail} · <small>{when(e.observed_at)}</small></dd></div>)}</dl></>}
-      <Inspection key={event} id={id} event={event}/>
+      <Inspection key={event} id={id} event={event} saved={value.last_inspection} diagnosis={value}/>
       <h3>قدم بعدی بررسی</h3><ul>{value.next_steps.map((s:string)=><li key={s}>{s}</li>)}</ul>
     </> : <State error={error}/>}
   </section>

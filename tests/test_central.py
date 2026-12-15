@@ -166,6 +166,7 @@ def test_account_live_samples_and_diagnosis(hub):
     result = {"observed_at":data["observed_at"],"metrics":{"memory_bytes":0},"sources":[]}
     assert client.post(f"{api}/agent/operations/{jid}",headers=agent,json={"status":"success","result":result}).status_code==200
     assert client.get(f"{api}/operations/{jid}").json()["result"]==result
+    assert client.get(path+f"/logs/{event['id']}/diagnosis").json()["last_inspection"]==result
     assert client.post(api+"/agent/batches", json=batch(), headers=other).status_code == 200
     other_aid = next(a["id"] for a in client.get(api+"/accounts").json() if a["id"]!=aid)
     assert client.get(f"{api}/accounts/{other_aid}/logs/{event['id']}/diagnosis").status_code == 404

@@ -78,7 +78,7 @@ def events(db, account_id, limit=100, *, text="", hours=None, severity=None, off
                                 kind.startswith("http_5", autoescape=True)))
     if text.strip():
         term = text.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
-        fields = ("kind", "code", "message", "domain", "source", "severity")
+        fields = ("kind", "code", "message", "domain", "source", "severity","method","rule_id","transaction_id","log_file")
         query = query.where(or_(*(LogEvent.data[key].as_string().icontains(term, autoescape=True)
                                   for key in fields)))
     query = query.order_by(LogEvent.observed.desc(), LogEvent.id.desc()).offset(offset).limit(limit)

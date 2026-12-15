@@ -23,7 +23,7 @@ def test_account_tabs_and_inspection():
         if path.startswith("/api/v1/"):
             calls.append((req.method,req.url))
             responses = {"me":dict(id=1,username="demo",role="super_admin",csrf="test"),
-                         "1":account,"history":[sample],"live":{"samples":[],"active":True,"uid_available":True},
+                         "1":account,"history":[sample],"live":{"samples":[dict(sample,metrics=dict(sample["metrics"],http_requests=42))],"active":True,"uid_available":True},
                          "logs":[event],"diagnosis":dict(event=event,summary="HTTP 403",possible_causes=[],evidence=[],next_steps=[]),
                          "inspect":{"id":12,"status":"pending"},
                          "12":{"status":"success","result":dict(observed_at=stamp,window_center=stamp,
@@ -50,6 +50,10 @@ def test_account_tabs_and_inspection():
             page.get_by_role("button",name="نمای کلی",exact=True).click()
             expect(page.locator(".live-memory")).to_have_count(1)
         expect(page.locator(".resource-charts article")).to_have_count(4)
+        expect(page.locator(".resource-charts article").nth(2).locator("strong")).to_have_text("۴۲")
+        page.locator(".chart-mode button").last.click()
+        expect(page.locator(".resource-charts article").nth(2).locator("strong")).to_have_text("۸")
+        page.locator(".chart-mode button").first.click()
         page.get_by_role("button",name="بررسی لحظه‌ای").click()
         expect(page.locator(".ram-values strong")).to_contain_text("MiB")
         page.locator(".account-errors tbody button").first.click()

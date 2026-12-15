@@ -108,6 +108,7 @@ def inspect_now(account_id:int,event_id:int=None,user=Depends(current),db=Depend
         if not event or (event.account_id,event.server_id)!=(account.id,account.server_id):
             raise HTTPException(404,"رویداد این حساب پیدا نشد.")
         params = dict(event_id=event.id,domain=event.data.get("domain"),kind=event.data.get("kind"),stamp=event.observed)
+        params.update({k:event.data[k] for k in ("transaction_id","method","response_bytes","code") if event.data.get(k)})
     pending = select(Operation).where(Operation.account_id==account.id,Operation.kind=="account_inspect",
         Operation.status.in_(("pending","running")),Operation.created>=now()-45)
     for row in db.scalars(pending):

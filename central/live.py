@@ -38,6 +38,9 @@ def prune(db, timestamp):
 class Reading(Input):
     account_id: int = Field(gt=0)
     uid: int = Field(gt=0)
+    cpu_percent: Optional[float] = Field(None,ge=0,allow_inf_nan=False)
+    http_requests: Optional[int] = Field(None,strict=True,ge=0)
+    http_5xx: Optional[int] = Field(None,strict=True,ge=0)
     memory_bytes: Optional[int] = Field(None, strict=True, ge=0, le=2**63-1)
     process_count: Optional[int] = Field(None, strict=True, ge=0)
     lve_memory_bytes: Optional[int] = Field(None, strict=True, ge=0, le=2**63-1)
