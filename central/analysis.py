@@ -19,6 +19,8 @@ def log_record(row):
 
 
 SIGNALS = {
+    "php_pool_full":"تعداد پردازش‌های PHP-FPM به سقف pm.max_children رسیده است.",
+    "backend_refused":"سرویس پشت وب‌سرور اتصال را رد کرده است.",
     "apache_access_rule":"Apache درخواست را طبق تنظیمات دسترسی رد کرده است.",
     "directory_index":"Apache فایل پیش‌فرضی پیدا نکرد و اجازهٔ فهرست‌کردن پوشه را نداشت.",
     "waf_denied":"قانون ModSecurity دسترسی را مسدود کرده است.",
@@ -77,6 +79,8 @@ def diagnose_event(db, event):
                     break
     if kind == "http_503":
         summary = "وب‌سرور برای این حساب پاسخ ۵۰۳ ثبت کرده است. سرویس هنگام این درخواست در دسترس نبود."
+        if causes:
+            summary += " در همان بازه ثبت شد: "+" ".join(causes)
         steps = ["در زمان ثبت‌شده، لاگ خطای دامنه و وضعیت PHP-FPM یا LSAPI را بررسی کنید.",
                  "اگر CloudLinux فعال است، تعداد برخورد به محدودیت حافظه و پردازش ورودی حساب را در همان دقیقه بررسی کنید."]
     elif kind == "http_403":

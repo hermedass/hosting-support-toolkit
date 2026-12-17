@@ -4,11 +4,13 @@ import datetime as dt
 import os
 import re
 from .adapters import lines as file_lines, regular
-from .inspection import error_time
+from .inspection import error_time, request_path
 from . import waf
 
 HTTP = re.compile(rb'^[^\r\n]*?\[([^\]]+)\]\s+"[^"\r\n]*"\s+([1-5]\d\d)\s+')
 PHP_SIGNALS = [
+    (b"server reached pm.max_children", "php_pool_full", "warning", "PHP-FPM: server reached pm.max_children"),
+    (b"connect() failed (111: connection refused)", "backend_refused", "critical", "Upstream connection refused"),
     (b"ah01630:", "apache_access_rule", "warning", "AH01630: client denied by server configuration"),
     (b"ah01797:", "apache_access_rule", "warning", "AH01797: client denied by server configuration"),
     (b"ah01276:", "directory_index", "warning", "AH01276: Cannot serve directory"),
@@ -159,6 +161,7 @@ def inspect(root, accounts, previous, observed_at):
                     except (UnicodeError, ValueError):
                         pass
                     kind = "http_" + str(status)
+                    metadata["request_path"]=request_path(line)
                     meta = re.search(rb'"(GET|HEAD|PUT|POST|PATCH|OPTIONS|DELETE) [^"\r\n]*" [45]\d\d (\d{1,18}|-)(?:\s|$)',line)
                     if meta:
                         metadata.update(method=meta[1].decode(),response_bytes=meta[2].decode())
@@ -173,12 +176,14 @@ def inspect(root, accounts, previous, observed_at):
                     parsed = error_time(line)
                     if parsed is not None:
                         timestamp = dt.datetime.fromtimestamp(parsed,dt.timezone.utc).isoformat()
-                group = (kind,timestamp,metadata.get("method"),metadata.get("response_bytes"))
+                group = (kind,timestamp,metadata.get("method"),metadata.get("response_bytes"),metadata.get("request_path"))
                 if group not in grouped:
                     grouped[group] = dict(metadata,username=name, domain=host, source=source, kind=kind,
                                          severity=severity, message=message, observed_at=timestamp,
                                          first_seen=timestamp, count=0)
                 grouped[group]["count"] += 1
+                if metadata.get("request_path"):
+                    grouped[group]["message"]=message+" · "+metadata["request_path"]
             events.extend(grouped.values())
             if source == "access":
                 m = row["metrics"]

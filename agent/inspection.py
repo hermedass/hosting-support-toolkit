@@ -121,6 +121,13 @@ def error_time(line):
     return None
 
 
+def request_path(line):
+    match=re.search(rb'\] "[A-Z]+ (/[^ "\r\n]*) HTTP/[\d.]+"',line)
+    if match:
+        return re.split(rb'[?#]',match[1],1)[0][:2048].decode("utf-8","replace")
+    return ""
+
+
 def evidence(line, source, stamp, kind, home, domain):
     domain_match = source in ("access","error")
     if source=="access":
@@ -134,7 +141,7 @@ def evidence(line, source, stamp, kind, home, domain):
             ts = int(dt.datetime.strptime(hit[1].decode("ascii"),"%d/%b/%Y:%H:%M:%S %z").timestamp())
         except (ValueError,UnicodeError):
             return
-        excerpt = hit[2].decode()+" · HTTP "+code+" · "+hit[4].decode()+" B"
+        excerpt = hit[2].decode()+" · "+request_path(line)+" · HTTP "+code+" · "+hit[4].decode()+" B"
         detail = "پاسخ ثبت‌شده در لاگ درخواست دامنه"
     else:
         # A shared Apache log can contain customer-supplied headers or referers.
@@ -234,7 +241,8 @@ def inspect_account(row, accounts, home, params, root=Path("/")):
                                 (" · warnings "+", ".join(r["warnings"]) if r.get("warnings") else "")))
             else:
                 matches = [hit for line in lines if len(line)<=16384 and
-                           (hit:=evidence(line,source,stamp,params.get("kind") or "",home,target))]
+                       (source!="access" or not params.get("request_path") or request_path(line)==params["request_path"]) and
+                       (hit:=evidence(line,source,stamp,params.get("kind") or "",home,target))]
                 if source=="access" and params.get("method"):
                     matches=[r for r in matches if r["excerpt"].startswith(params["method"]+" · ") and
                              (not params.get("response_bytes") or r["excerpt"].endswith(" · "+params["response_bytes"]+" B"))]

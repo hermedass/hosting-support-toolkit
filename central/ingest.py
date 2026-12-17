@@ -52,7 +52,7 @@ def save_event(db, sid, aid, event, observed):
     except (ValueError, OverflowError, OSError):
         pass
     fields = {k:str(event[k])[:2048] for k in ("kind","source","severity","message","code","domain","first_seen",
-              "log_file","method","response_bytes","transaction_id","rule_id","warning_rules","phase") if event.get(k) is not None}
+              "log_file","method","request_path","response_bytes","transaction_id","rule_id","warning_rules","phase") if event.get(k) is not None}
     if type(event.get("count")) is int:
         fields["count"] = max(1,min(100000000,event["count"]))
     db.add(LogEvent(server_id=sid, account_id=aid, observed=stamp, data=fields))
